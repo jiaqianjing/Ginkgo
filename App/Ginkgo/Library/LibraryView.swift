@@ -12,6 +12,8 @@ struct LibraryView: View {
     @State private var dropTargeted = false
     @State private var showSettings = false
     @State private var clearing: Book?
+    @State private var renaming: Book?
+    @State private var renameDraft = ""
 
     private var shelf: [Book] { books.sorted { $0.recency > $1.recency } }
 
@@ -48,6 +50,13 @@ struct LibraryView: View {
             Text(importError ?? "")
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .alert("重命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("书名", text: $renameDraft)
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                if let book = renaming { Library.rename(book, to: renameDraft, in: context) }
+            }
+        }
         .alert("恢复到导入时的样子？", isPresented: Binding(get: { clearing != nil }, set: { if !$0 { clearing = nil } })) {
             Button("清除全部批注", role: .destructive) {
                 if let book = clearing { withAnimation { Library.clearAnnotations(of: book, in: context) } }
@@ -74,6 +83,10 @@ struct LibraryView: View {
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
+                        Button("重命名…", systemImage: "pencil") {
+                            renameDraft = book.title
+                            renaming = book
+                        }
                         if !Library.AnnotationCount(book.annotations ?? []).isEmpty {
                             Button("清除全部批注…", systemImage: "arrow.counterclockwise") { clearing = book }
                         }
@@ -143,6 +156,10 @@ private struct BookCover: View {
                         .overlay(alignment: .leading) {
                             Rectangle().fill(Theme.Cover.spine).frame(width: Theme.Cover.spineWidth)
                         }
+                        .overlay {
+                            RoundedRectangle(cornerRadius: Theme.coverRadius)
+                                .strokeBorder(Theme.Cover.border, lineWidth: Theme.hairline)
+                        }
                         .shadow(color: Theme.Cover.shadow, radius: Theme.coverShadow, x: Theme.Cover.shadowX, y: Theme.Cover.shadowY)
                 }
             VStack(alignment: .leading, spacing: Theme.Space.small) {
@@ -176,7 +193,12 @@ private struct BookCover: View {
 
     private var status: String {
         if BookFiles.shared.cloudDirectory != nil, !BookFiles.shared.isReady(book.fileName) { return String(localized: "正在从 iCloud 下载") }
-        guard book.lastOpenedAt != nil else { return String(localized: "\(book.pageCount) 页 · 未读") }
-        return String(localized: "读到第 \(book.lastPageIndex + 1) / \(book.pageCount) 页")
+        let base = book.lastOpenedAt == nil
+            ? String(localized: "\(book.pageCount) 页 · 未读")
+            : String(localized: "读到第 \(book.lastPageIndex + 1) / \(book.pageCount) 页")
+        let counts = Library.AnnotationCount(book.annotations ?? [])
+        let markTotal = counts.highlights + counts.notes
+        guard markTotal > 0 else { return base }
+        return base + String(localized: " · ") + String(localized: "\(markTotal) 条批注")
     }
 }

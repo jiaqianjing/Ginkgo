@@ -182,7 +182,10 @@ struct ToolTray: View {
                 Divider().frame(height: Theme.Tray.dividerLength)
             }
             tools
-            if !vertical { scratchToggle }
+            if !vertical {
+                Divider().frame(height: Theme.Tray.dividerLength)
+                scratchToggle
+            }
             if let tool = model.tool, tool != .lasso, tool != .eraser {
                 Divider().frame(width: vertical ? Theme.Tray.dividerLength : nil, height: vertical ? nil : Theme.Tray.dividerLength)
                 options(for: tool)
@@ -250,7 +253,7 @@ struct ToolTray: View {
     private var scratchToggle: some View {
         let on = model.showScratch
         return Button { model.toggleScratch() } label: {
-            Image(systemName: "pencil.and.scribble")
+            Image(systemName: "note.text")
                 .font(Theme.Tray.iconFont)
                 .foregroundStyle(on ? Theme.accent : Theme.secondaryInk)
                 .frame(width: Theme.Tray.button, height: Theme.Tray.button)
@@ -463,7 +466,7 @@ struct SqueezePalette: View {
     private var scratchButton: some View {
         let on = model.showScratch
         return Button { model.toggleScratch() } label: {
-            Image(systemName: "pencil.and.scribble")
+            Image(systemName: "note.text")
                 .font(Theme.Tray.iconFont)
                 .foregroundStyle(on ? Color.white : Theme.secondaryInk)
                 .frame(width: Theme.Fan.toolSize, height: Theme.Fan.toolSize)

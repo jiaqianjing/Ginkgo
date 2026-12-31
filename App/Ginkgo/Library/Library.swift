@@ -73,6 +73,14 @@ enum Library {
         try? context.save()
     }
 
+    /// Renames a book in the library without touching its underlying UUID PDF file.
+    static func rename(_ book: Book, to newTitle: String, in context: ModelContext) {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != book.title else { return }
+        book.title = trimmed
+        try? context.save()
+    }
+
     static func delete(_ book: Book, from context: ModelContext) {
         BookFiles.shared.remove(book.fileName)
         context.delete(book)

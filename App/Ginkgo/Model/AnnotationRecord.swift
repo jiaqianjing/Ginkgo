@@ -66,6 +66,35 @@ final class AnnotationRecord {
         default: String(localized: "提问")
         }
     }
+
+    var markLabel: String {
+        switch style {
+        case .highlight: String(localized: "高亮")
+        case .underline: String(localized: "划线")
+        case .squiggly: String(localized: "波浪线")
+        }
+    }
+
+    /// Whether the quote, question, answer or follow-up thread contains `query`.
+    func matchesSearch(_ query: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return true }
+        var fields: [String] = []
+        if let quote = anchor?.quote { fields.append(quote) }
+        if let question { fields.append(question) }
+        if let replyText { fields.append(replyText) }
+        for turn in thread {
+            fields.append(turn.question)
+            fields.append(turn.answer)
+        }
+        if let items = study.keyItems?.items {
+            for item in items {
+                fields.append(item.text)
+                if let meaning = item.meaning { fields.append(meaning) }
+            }
+        }
+        return fields.contains { $0.localizedStandardContains(needle) }
+    }
 }
 
 enum ReplyState: String {

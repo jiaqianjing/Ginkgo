@@ -7,6 +7,11 @@ import PencilKit
 import SwiftData
 import SwiftUI
 
+/// Where the contents & page-jump popover was opened from.
+enum NavigatorAnchor: Equatable {
+    case top, bottom
+}
+
 /// Reading mode keeps annotations nearly invisible; review mode opens every note.
 enum ViewMode: String, CaseIterable, Identifiable {
     case reading, review
@@ -48,6 +53,7 @@ final class ReaderModel {
     static let log = Logger(subsystem: "com.kenjia.ginkgo", category: "ai")
     let book: Book
     let document: PDFDocument
+    let outline: [OutlineEntry]
     let aiSettings: AISettings
     @ObservationIgnored weak var pdfView: PDFView?
     @ObservationIgnored let context: ModelContext
@@ -63,7 +69,9 @@ final class ReaderModel {
     /// Each annotation's passage, decoded once per reload (see Nesting.swift).
     private(set) var passages: [UUID: PDFAnchor] = [:]
     var mode: ViewMode = .reading
-    var chromeVisible = true
+    var chromeVisible = true {
+        didSet { if chromeVisible { wakeFolio() } }
+    }
 
     private(set) var geometry: [UUID: NoteGeometry] = [:]
     private(set) var pageFrames: [CGRect] = []
@@ -100,6 +108,22 @@ final class ReaderModel {
     var notice: String?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     var showNotes = false
+    /// Whether the bottom page pill is awake; fades after scrolling stops so it does not sit over the bottom line.
+    var folioAwake = true
+    @ObservationIgnored private var folioTask: Task<Void, Never>?
+    var navigator: NavigatorAnchor? {
+        didSet {
+            if navigator != nil {
+                folioTask?.cancel()
+                folioAwake = true
+            } else {
+                wakeFolio()
+            }
+        }
+    }
+    var showNavigator: Bool { navigator != nil }
+    /// Page the reader jumped away from (via contents, page slider or notes list), offered as a quick jump back.
+    var jumpOriginPage: Int?
     /// The scratch sheet beside the book. While it is open, undo and redo act on it.
     var showScratch = false {
         didSet { scratchToggled() }
@@ -229,6 +253,7 @@ final class ReaderModel {
     init(book: Book, document: PDFDocument, context: ModelContext, aiSettings: AISettings = .shared) {
         self.book = book
         self.document = document
+        self.outline = OutlineEntry.extract(from: document)
         self.context = context
         self.aiSettings = aiSettings
         reload()
@@ -362,14 +387,70 @@ final class ReaderModel {
         reload()
     }
 
-    /// Scrolls to an annotation and opens its note.
+    /// Scrolls to an annotation, closes the notes modal if open, and opens its note.
     func reveal(_ id: UUID) {
-        guard let pdfView, case .pdf(let a)? = annotation(id)?.anchor, let page = document.page(at: a.pageIndex) else { return }
+        showNotes = false
+        guard case .pdf(let a)? = annotation(id)?.anchor else { return }
+        recordJumpOriginIfNeeded(goingTo: a.pageIndex)
+        focused = id
+        if annotation(id)?.hasNote == true {
+            if expanded != nil {
+                openConversation(id)
+            } else {
+                peeked.insert(id)
+                collapsed.remove(id)
+            }
+        }
+        guard let pdfView, let page = document.page(at: a.pageIndex) else { return }
         let target = a.bounds.isNull ? page.bounds(for: pdfView.displayBox) : a.bounds.insetBy(dx: 0, dy: -120)
         pdfView.go(to: target, on: page)
-        focused = id
-        if annotation(id)?.hasNote == true { peeked.insert(id); collapsed.remove(id) }
+        wakeFolio()
         DispatchQueue.main.async { self.recompute() }
+    }
+
+    var currentPageIndex: Int {
+        if let pdfView, let page = pdfView.currentPage {
+            let idx = document.index(for: page)
+            if idx != NSNotFound { return idx }
+        }
+        return min(max(book.lastPageIndex, 0), max(document.pageCount - 1, 0))
+    }
+
+    private func recordJumpOriginIfNeeded(goingTo destination: Int) {
+        let current = currentPageIndex
+        if abs(destination - current) >= 1 { jumpOriginPage = current }
+    }
+
+    /// Jumps to a zero-based page index, recording the previous page when leaping across the book.
+    func goToPage(_ index: Int, recordOrigin: Bool = true) {
+        let clamped = min(max(index, 0), max(document.pageCount - 1, 0))
+        if recordOrigin { recordJumpOriginIfNeeded(goingTo: clamped) }
+        book.lastPageIndex = clamped
+        if let pdfView, let page = document.page(at: clamped) {
+            let box = page.bounds(for: pdfView.displayBox)
+            pdfView.go(to: CGRect(x: box.minX, y: box.maxY - 2, width: box.width, height: 2), on: page)
+        }
+        wakeFolio()
+        DispatchQueue.main.async { self.recompute() }
+    }
+
+    /// Returns to the page before the last jump and swaps the origin so the reader can toggle back if needed.
+    func returnToOriginPage() {
+        guard let origin = jumpOriginPage else { return }
+        let here = currentPageIndex
+        jumpOriginPage = here == origin ? nil : here
+        goToPage(origin, recordOrigin: false)
+    }
+
+    /// Keeps the bottom page pill visible while scrolling or tapping, then lets it fade out of the text's way.
+    func wakeFolio() {
+        if !folioAwake { withAnimation(.easeOut(duration: 0.18)) { folioAwake = true } }
+        folioTask?.cancel()
+        folioTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Theme.Reader.folioRestDelay))
+            guard !Task.isCancelled, let self, !self.showNavigator else { return }
+            withAnimation(.easeInOut(duration: 0.35)) { self.folioAwake = false }
+        }
     }
 
     // MARK: - Ink

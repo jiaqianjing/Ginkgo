@@ -77,12 +77,18 @@ private struct ReaderContent: View {
                     .allowsHitTesting(false)
 
                 // Below the notes, so a card near the bottom covers the folio instead of the other way round.
-                if model.chromeVisible && !model.showNotes {
-                    PageIndicator(index: pageIndex, count: model.document.pageCount)
-                        .position(x: layout.pageWidth / 2, y: geo.size.height - geo.safeAreaInsets.bottom - 28)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
+                // Fades out after scrolling stops so it does not sit permanently over the bottom line of text.
+                let folioVisible = model.chromeVisible && !model.showNotes && (model.folioAwake || model.navigator == .bottom)
+                PageIndicator(index: pageIndex, count: model.document.pageCount) {
+                    model.navigator = model.navigator == .bottom ? nil : .bottom
                 }
+                .popover(isPresented: navigatorBinding(.bottom), arrowEdge: .bottom) {
+                    PageNavigator(model: model, pageIndex: pageIndex, outline: model.outline)
+                }
+                .position(x: layout.pageWidth / 2, y: geo.size.height - geo.safeAreaInsets.bottom - 28)
+                .opacity(folioVisible ? 1 : 0)
+                .allowsHitTesting(folioVisible)
+                .animation(.easeInOut(duration: 0.25), value: folioVisible)
 
                 if let notice = model.notice {
                     NoticeLine(text: notice)
@@ -199,7 +205,10 @@ private struct ReaderContent: View {
             Text(ConsentText.message(provider))
         }
 
-        .onAppear { pageIndex = model.book.lastPageIndex }
+        .onAppear {
+            pageIndex = model.book.lastPageIndex
+            model.wakeFolio()
+        }
         .onChange(of: scenePhase) { _, phase in if phase == .active { model.refreshFingerInput() } }
         .onDisappear { model.pageInk.saveAll(); model.saveScratch() }
         .task { await DebugLaunch.annotateIfRequested(model) }
@@ -214,9 +223,20 @@ private struct ReaderContent: View {
             .frame(width: 140)
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            Button("目录与页码", systemImage: "book.pages") {
+                model.navigator = model.navigator == .top ? nil : .top
+            }
+            .popover(isPresented: navigatorBinding(.top)) {
+                PageNavigator(model: model, pageIndex: pageIndex, outline: model.outline)
+            }
             Button("批注", systemImage: "list.bullet.rectangle") { withAnimation(.smooth) { model.showNotes.toggle() } }
             Button("设置", systemImage: "gearshape") { model.showSettings = true }
         }
+    }
+
+    private func navigatorBinding(_ anchor: NavigatorAnchor) -> Binding<Bool> {
+        Binding(get: { model.navigator == anchor },
+                set: { if !$0, model.navigator == anchor { model.navigator = nil } })
     }
 
     private func pageChanged(_ index: Int) {
@@ -253,13 +273,19 @@ private struct NoticeLine: View {
 private struct PageIndicator: View {
     let index: Int
     let count: Int
+    var action: () -> Void
 
     var body: some View {
-        Text("\(index + 1) / \(count)")
-            .font(Theme.labelFont.monospacedDigit())
-            .foregroundStyle(.primary)
-            .padding(.horizontal, Theme.Space.generous)
-            .padding(.vertical, Theme.folioVerticalInset)
-            .glassEffect(.regular.tint(Theme.glassTint), in: .capsule)
+        Button(action: action) {
+            Text("\(index + 1) / \(count)")
+                .font(Theme.labelFont.monospacedDigit())
+                .foregroundStyle(.primary)
+                .padding(.horizontal, Theme.Space.generous)
+                .padding(.vertical, Theme.folioVerticalInset)
+                .glassEffect(.regular.tint(Theme.glassTint).interactive(), in: .capsule)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("第 \(index + 1) / \(count) 页，点按打开目录与页码跳转")
     }
 }
