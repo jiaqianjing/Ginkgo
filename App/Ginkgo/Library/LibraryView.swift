@@ -134,17 +134,23 @@ private struct BookCover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.cardInset) {
-            cover
+            // The shelf owns the slot. A wide slide or a narrow page fits inside it without resizing its column.
+            Color.clear
                 .aspectRatio(Theme.Cover.ratio, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.coverRadius))
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(Theme.Cover.spine).frame(width: Theme.Cover.spineWidth)
+                .overlay(alignment: .bottom) {
+                    cover
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.coverRadius))
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(Theme.Cover.spine).frame(width: Theme.Cover.spineWidth)
+                        }
+                        .shadow(color: Theme.Cover.shadow, radius: Theme.coverShadow, x: Theme.Cover.shadowX, y: Theme.Cover.shadowY)
                 }
-                .shadow(color: Theme.Cover.shadow, radius: Theme.coverShadow, x: Theme.Cover.shadowX, y: Theme.Cover.shadowY)
             VStack(alignment: .leading, spacing: Theme.Space.small) {
                 Text(book.title)
                     .font(Theme.titleFont)
-                    .lineLimit(2)
+                    .lineLimit(nil)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 ProgressView(value: book.lastOpenedAt == nil ? 0 : Double(book.lastPageIndex + 1), total: Double(max(book.pageCount, 1)))
                     .tint(Theme.accent)
                     .accessibilityLabel("阅读进度")
@@ -160,7 +166,7 @@ private struct BookCover: View {
         if let data = book.coverData, let image = UIImage(data: data) {
             Image(uiImage: image)
                 .resizable()
-                .scaledToFill()
+                .scaledToFit()
         } else {
             Rectangle()
                 .fill(.quaternary)

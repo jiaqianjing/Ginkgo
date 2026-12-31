@@ -328,6 +328,145 @@ import UIKit
     }
 }
 
+@MainActor struct RetranslationTests {
+    private let quote = "It hedges against catastrophe"
+
+    private func withReader(makeClient: @escaping (AIProviderKind, String, String) -> AIClient,
+                            test: (ReaderModel, AISettings, PDFSelection) async throws -> Void) async throws {
+        let suite = "GinkgoRetranslationTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let keys = KeyStore(service: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            keys.setKey("", for: .openAI)
+        }
+        let settings = AISettings(defaults: defaults, keys: keys, makeClient: makeClient)
+        settings.readerLanguage = "English"
+        settings.provider = .openAI
+        #expect(keys.setKey("test-key", for: .openAI))
+        settings.setConsent(true, for: .openAI)
+
+        let context = ModelContext(try Persistence.memoryContainer())
+        let book = try Library.importPDF(at: SamplePDF.writeFile(), into: context)
+        defer { Library.delete(book, from: context) }
+        let doc = try #require(PDFDocument(url: book.fileURL))
+        let model = ReaderModel(book: book, document: doc, context: context, aiSettings: settings)
+        let selected = try #require(doc.findString(quote, withOptions: []).first)
+        try await test(model, settings, selected)
+    }
+
+    @Test func retryTranslatesTheSamePassageWithTheModelSelectedAtTheTap() async throws {
+        try await withReader(makeClient: { _, _, model in EchoTranslationClient(model: model) }) { model, settings, selection in
+            settings.setModel("first-model", for: .openAI)
+            model.run(.translate, on: selection)
+            let note = try #require(model.notes.first)
+            let firstTask = try #require(model.tasks[note.id])
+            await firstTask.value
+            #expect(note.replyModel == "OpenAI · first-model")
+            #expect(note.replyText?.hasPrefix("first-model\n") == true)
+
+            let history = [FollowUp(question: "What does hedge mean here?", answer: "Reduce risk.")]
+            note.thread = history
+            model.openConversation(note.id)
+            settings.setModel("second-model", for: .openAI)
+            model.retry(note.id)
+            let retryTask = try #require(model.tasks[note.id])
+            settings.setModel("next-request-model", for: .openAI)
+            await retryTask.value
+
+            let translated = try #require(note.replyText)
+            #expect(translated.hasPrefix("second-model\n"))
+            #expect(translated.contains("划出的原文：\n\(quote)\n\n"))
+            #expect(note.replyModel == "OpenAI · second-model")
+            #expect(note.replyState == .done && note.thread == history)
+            #expect(note.anchor?.quote == quote && model.notes.map(\.id) == [note.id])
+            #expect(model.expanded == note.id && !model.peeked.contains(note.id))
+        }
+    }
+
+    @Test func unsuccessfulRetranslationKeepsTheLastAnswerAndNewEdits() async throws {
+        try await withReader(makeClient: { _, _, _ in FailingTranslationClient() }) { model, settings, selection in
+            let note = try #require(model.highlight(selection, color: .yellow))
+            let study = StudyNote(keyItems: KeyItems(items: [KeyItem(text: "hedge", meaning: "reduce risk")]))
+            let history = [FollowUp(question: "How?", answer: "Diversification.")]
+            note.taskRaw = AITask.translate.tag
+            note.replyState = .done
+            note.replyText = "Previous translation"
+            note.replyModel = "Previous model"
+            note.study = study
+            note.thread = history
+
+            func expectOriginalAnswer() {
+                #expect(note.replyState == .done && note.replyText == "Previous translation")
+                #expect(note.replyModel == "Previous model" && note.study == study)
+                #expect(note.anchor?.quote == quote && note.thread == history && note.color == .green)
+            }
+
+            model.retry(note.id)
+            let request = try #require(model.tasks[note.id])
+            model.recolor(note.id, .green)
+            await request.value
+            #expect(note.replyError == AIError.refused.localizedDescription)
+            expectOriginalAnswer()
+
+            settings.setConsent(false, for: .openAI)
+            model.retry(note.id)
+            #expect(model.askingConsent == .openAI)
+            model.answerConsent(false, for: .openAI)
+            #expect(note.replyError != nil && note.replyError != AIError.refused.localizedDescription)
+            expectOriginalAnswer()
+        }
+    }
+
+    @Test func consentSendsOnlyToTheServiceAndModelChosenAtTheTap() async throws {
+        try await withReader(makeClient: { provider, _, model in
+            EchoTranslationClient(model: "\(provider.rawValue)/\(model)")
+        }) { model, settings, selection in
+            let note = try #require(model.highlight(selection, color: .yellow))
+            note.taskRaw = AITask.translate.tag
+            note.replyState = .done
+            note.replyText = "Previous translation"
+            settings.setConsent(false, for: .openAI)
+            settings.setModel("chosen-model", for: .openAI)
+            model.retry(note.id)
+            #expect(model.askingConsent == .openAI && model.tasks[note.id] == nil)
+
+            settings.setModel("later-model", for: .openAI)
+            settings.provider = .anthropic
+            var sentToSecondService = false
+            model.hold(HeldRequest(note: UUID(), send: { sentToSecondService = true }, decline: {}), for: .anthropic)
+            model.answerConsent(true, for: .openAI)
+            let request = try #require(model.tasks[note.id])
+            await request.value
+            #expect(note.replyModel == "OpenAI · chosen-model")
+            #expect(note.replyText?.hasPrefix("openAI/chosen-model\n") == true)
+            #expect(model.askingConsent == .anthropic && !sentToSecondService && !settings.hasConsent(for: .anthropic))
+            model.answerConsent(false, for: .anthropic)
+            #expect(model.askingConsent == nil && !sentToSecondService)
+        }
+    }
+}
+
+private nonisolated struct EchoTranslationClient: AIClient {
+    let model: String
+
+    func stream(_ request: AIRequest) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield("\(model)\n\(request.user)")
+            continuation.finish()
+        }
+    }
+}
+
+private nonisolated struct FailingTranslationClient: AIClient {
+    func stream(_ request: AIRequest) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield("Incomplete new translation")
+            continuation.finish(throwing: AIError.refused)
+        }
+    }
+}
+
 struct MarkSegmentTests {
     @Test func anOuterLineSplitsAroundAnInnerHighlight() {
         let line = CGRect(x: 0, y: 0, width: 300, height: 20)
@@ -425,12 +564,12 @@ struct MarkSegmentTests {
         model.hold(HeldRequest(note: a, send: { sent.append("a2") }, decline: { declined.append("a2") }), for: .anthropic)
         model.hold(HeldRequest(note: b, send: { sent.append("b") }, decline: { declined.append("b") }), for: .anthropic)
         #expect(model.askingConsent == .anthropic)
-        model.answerConsent(false)
+        model.answerConsent(false, for: .anthropic)
         #expect(declined == ["a2", "b"] && sent.isEmpty)
         #expect(model.askingConsent == nil && !AISettings.shared.hasConsent(for: .anthropic))
 
         model.hold(HeldRequest(note: a, send: { sent.append("a") }, decline: {}), for: .anthropic)
-        model.answerConsent(true)
+        model.answerConsent(true, for: .anthropic)
         #expect(sent == ["a"] && AISettings.shared.hasConsent(for: .anthropic))
     }
 
@@ -442,7 +581,7 @@ struct MarkSegmentTests {
         model.hold(HeldRequest(note: id, send: { sent = true }, decline: {}), for: .openAI)
         model.cancelTask(id)
         #expect(model.askingConsent == nil)
-        model.answerConsent(true)
+        model.answerConsent(true, for: .openAI)
         #expect(!sent)
     }
 }
@@ -467,4 +606,103 @@ struct MarkSegmentTests {
         #expect(Set(Bundle.main.localizations).isSuperset(of: ["en", "zh-Hans"]))
         #expect(Bundle.main.developmentLocalization == "en")
     }
+}
+
+@MainActor struct PageWritingTests {
+    private let view = WritingTestPDFView()
+    private let page = PDFPage()
+    private let model: ReaderModel
+
+    init() throws {
+        let document = PDFDocument()
+        document.insert(page, at: 0)
+        let book = Book(title: "Writing", fileName: "writing.pdf", pageCount: 1, coverData: nil)
+        let context = ModelContext(try Persistence.memoryContainer())
+        context.insert(book)
+        model = ReaderModel(book: book, document: document, context: context)
+        view.document = document
+        model.pdfView = view
+    }
+
+    private func canvas() throws -> PKCanvasView {
+        let canvas = try #require(model.pageInk.pdfView(view, overlayViewFor: page) as? PKCanvasView)
+        canvas.frame = page.bounds(for: .cropBox)
+        return canvas
+    }
+
+    private func stroke(at y: CGFloat, ink: PKInk.InkType = .pen) -> PKStroke {
+        let points = [CGFloat(20), 35, 50].enumerated().map { i, x in
+            PKStrokePoint(location: CGPoint(x: x, y: y), timeOffset: Double(i) * 0.1,
+                          size: CGSize(width: 2, height: 2), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+        }
+        return PKStroke(ink: PKInk(ink, color: .black), path: PKStrokePath(controlPoints: points, creationDate: .now))
+    }
+
+    @Test func aPenDownDefersPendingInkAndRejectsAnOverlappingUndoTap() throws {
+        let ink = model.pageInk
+        let canvas = try canvas()
+        let firstStroke = stroke(at: 60)
+        canvas.drawing = PKDrawing(strokes: [firstStroke])
+        ink.canvasViewDrawingDidChange(canvas)
+        ink.canvasViewDidBeginUsingTool(canvas)
+        let overlappingTouch = ProcessInfo.processInfo.systemUptime
+        #expect(!ink.allowsFingerUndo(startedAt: overlappingTouch))
+        ink.flushPending()
+        #expect(model.inkDrawing(page: 0) == nil)
+        canvas.drawing = PKDrawing(strokes: [firstStroke, stroke(at: 80)])
+        ink.canvasViewDrawingDidChange(canvas)
+        ink.canvasViewDidEndUsingTool(canvas)
+        ink.flushPending()
+        #expect(model.inkDrawing(page: 0)?.strokes.count == 2)
+        #expect(!ink.allowsFingerUndo(startedAt: overlappingTouch))
+        #expect(ink.allowsFingerUndo(startedAt: ProcessInfo.processInfo.systemUptime))
+    }
+
+    @Test func lateCallbacksFromADismissedCanvasCannotOverwriteNewInk() throws {
+        let ink = model.pageInk
+        let old = try canvas()
+        // The pending lasso must be interpreted before the page leaves, or it will return as a pencil scribble.
+        old.drawing = PKDrawing(strokes: [stroke(at: 60), stroke(at: 70, ink: .pencil)])
+        ink.canvasViewDrawingDidChange(old)
+        ink.pdfView(view, willEndDisplayingOverlayView: old, for: page)
+        let current = try canvas()
+        #expect(current.drawing.strokes.count == 1)
+        current.drawing = PKDrawing(strokes: current.drawing.strokes + [stroke(at: 80)])
+        ink.canvasViewDrawingDidChange(current)
+        old.drawing = PKDrawing()
+        ink.canvasViewDrawingDidChange(old)
+        ink.pdfView(view, willEndDisplayingOverlayView: old, for: page)
+        ink.flushPending()
+        #expect(model.inkDrawing(page: 0)?.strokes.count == 2)
+        #expect(try canvas() === current)
+    }
+
+    @Test func redoAfterRemovingTheLastStrokeRestoresCanvasAndPersistedInk() throws {
+        let ink = model.pageInk
+        let canvas = try canvas()
+        let original = PKDrawing(strokes: [stroke(at: 60)])
+        let manager = try #require(view.undoManager)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        canvas.drawing = original
+        ink.canvasViewDrawingDidChange(canvas)
+        ink.flushPending()
+        manager.endUndoGrouping()
+        try model.context.save()
+        model.undo()
+        #expect(canvas.drawing.strokes.isEmpty && model.inkDrawing(page: 0) == nil)
+        #expect(model.allRecords.isEmpty)
+        model.redo()
+        try model.context.save()
+        #expect(canvas.drawing.strokes.first?.renderBounds == original.strokes.first?.renderBounds)
+        let reopened = ModelContext(model.context.container)
+        let saved = try #require(reopened.fetch(FetchDescriptor<AnnotationRecord>()).first { $0.kind == .ink })
+        let drawing = try PKDrawing(data: #require(saved.inkData))
+        #expect(drawing.strokes.count == 1 && drawing.strokes.first?.renderBounds == original.strokes.first?.renderBounds)
+    }
+}
+
+private final class WritingTestPDFView: PDFView {
+    private let history = UndoManager()
+    override var undoManager: UndoManager? { history }
 }

@@ -48,14 +48,15 @@ final class ReaderModel {
     static let log = Logger(subsystem: "com.kenjia.ginkgo", category: "ai")
     let book: Book
     let document: PDFDocument
+    let aiSettings: AISettings
     @ObservationIgnored weak var pdfView: PDFView?
     @ObservationIgnored let context: ModelContext
     @ObservationIgnored var tasks: [UUID: Task<Void, Never>] = [:]
     /// What each note is waiting for from the AI beyond its first answer (key expressions, analysis, a follow-up).
     var busy: [UUID: NoteActivity] = [:]
-    /// Requests waiting for the reader to agree to send text to `askingConsent` (see NoteAI.swift).
-    @ObservationIgnored var held: [HeldRequest] = []
-    var askingConsent: AIProviderKind?
+    /// Requests waiting for permission, in the order their services should be presented.
+    var held: [(provider: AIProviderKind, request: HeldRequest)] = []
+    var askingConsent: AIProviderKind? { held.first?.provider }
     @ObservationIgnored let pageInk = PageInk()
 
     private(set) var annotations: [AnnotationRecord] = []
@@ -225,10 +226,11 @@ final class ReaderModel {
         }
     }
 
-    init(book: Book, document: PDFDocument, context: ModelContext) {
+    init(book: Book, document: PDFDocument, context: ModelContext, aiSettings: AISettings = .shared) {
         self.book = book
         self.document = document
         self.context = context
+        self.aiSettings = aiSettings
         reload()
         pageInk.model = self
     }
@@ -393,7 +395,7 @@ final class ReaderModel {
     }
 
     private func inkRecord(page: Int) -> AnnotationRecord? {
-        (book.annotations ?? []).first { record in
+        allRecords.first { record in
             guard record.kind == .ink, case .pdf(let a)? = record.anchor else { return false }
             return a.pageIndex == page
         }

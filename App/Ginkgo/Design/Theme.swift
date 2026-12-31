@@ -141,6 +141,9 @@ enum Theme {
         static let dismissSwipe: CGFloat = 90
     }
     enum Card {
+        static let sourceFont = Font.system(.footnote, design: .serif).italic()
+        static let translationFont = Font.system(.body, design: .serif)
+        static let studyPaper = Theme.ink.opacity(0.05)
         static let dotSize: CGFloat = 7
         /// Touch target around the colour dot, which opens the colour menu.
         static let dotHit: CGFloat = 28

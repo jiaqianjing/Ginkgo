@@ -46,21 +46,13 @@ struct MarksLayer: View {
         }
         .blendMode(.multiply)
         .overlay {
-            // Pencil hover: where the current tool will land. The eraser has PencilKit's own preview.
-            if let p = model.hoverPoint, let tool = model.tool, tool != .eraser {
+            // PencilKit previews its pen tip and eraser directly on the page canvas.
+            if let tool = model.tool, tool != .pen, tool != .eraser, let p = model.hoverPoint {
                 Circle()
-                    .strokeBorder(hoverColor(tool), lineWidth: 1.5)
+                    .strokeBorder(tool.usesMarkColor ? Theme.markLine(model.markColor) : Theme.accent, lineWidth: 1.5)
                     .frame(width: Theme.hoverRing, height: Theme.hoverRing)
                     .position(p)
             }
-        }
-    }
-
-    private func hoverColor(_ tool: PenTool) -> Color {
-        switch tool {
-        case .highlighter, .underline: Theme.markLine(model.markColor)
-        case .pen: model.inkColor.color
-        default: Theme.accent
         }
     }
 }
@@ -135,8 +127,8 @@ struct NoteCard: View {
     var compact = false
     /// Off in the conversation panel, which lays out the follow-up rounds itself and has its own box.
     var showsThread = true
-    @State private var fullHeight: CGFloat = 0
-    @State private var shownHeight: CGFloat = 0
+    @State private var quoteTruncated = false
+    @State private var answerTruncated = false
     @State private var showEarlier = false
 
     private var activity: NoteActivity? { model.busy[record.id] }
@@ -144,17 +136,31 @@ struct NoteCard: View {
     private var thread: [FollowUp] { record.thread }
     private var working: Bool { record.replyState == .pending || record.replyState == .streaming || activity != nil }
     private var canFollowUp: Bool { record.replyState == .done && activity == nil }
+    private var isTranslation: Bool { record.taskRaw == AITask.translate.tag }
+    private var showsRetranslateInFooter: Bool { isTranslation && record.replyState != .failed && record.replyError == nil }
 
     /// Parts the floating card leaves for the full view.
     private var hidesParts: Bool {
         compact && ((study.keyItems?.items.count ?? 0) > NoteParts.compactKeyItems || study.analysis != nil || !thread.isEmpty)
     }
-    private var truncated: Bool { compact && (fullHeight > shownHeight + 1 || hidesParts) }
+    private var truncated: Bool { quoteTruncated || (compact && (answerTruncated || hidesParts)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.rhythm) {
             header
             parentLink
+            if isTranslation, let quote = record.anchor?.quote, !quote.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                    NoteParts.heading(String(localized: "原文"))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(quote)
+                        .font(Theme.Card.sourceFont)
+                        .foregroundStyle(Theme.secondaryInk)
+                        .modifier(NoteLineLimit(lines: showsThread ? 3 : nil, truncated: $quoteTruncated))
+                        .textSelection(.enabled)
+                }
+                NoteParts.divider
+            }
             if let data = record.inkData, let ink = try? PKDrawing(data: data) {
                 InkImage(drawing: ink, maxWidth: width - Theme.cardInset * 2)
                     .modifier(NoteInkAppearance())
@@ -167,12 +173,13 @@ struct NoteCard: View {
                     .foregroundStyle(Theme.ink)
             }
             answer
+            if isTranslation, record.replyState == .done, let error = record.replyError {
+                failure(String(localized: "重新翻译失败，已保留上次译文。\(error)"))
+            }
             if record.replyState == .done { studyParts }
             childLinks
-            if showsThread {
-                followUps
-                footer
-            }
+            if showsThread { followUps }
+            footer
         }
         .padding(Theme.cardInset)
         .frame(width: width, alignment: .leading)
@@ -203,7 +210,11 @@ struct NoteCard: View {
             Button("追问", systemImage: "arrow.turn.down.right") { withAnimation(.smooth(duration: 0.3)) { model.openConversation(record.id, compose: true) } }
         }
         Menu("换颜色", systemImage: "paintpalette") { colorChoices }
-        Button("重新回答", systemImage: "arrow.clockwise") { model.retry(record.id) }
+        if isTranslation {
+            retranslateButton
+        } else {
+            Button("重新回答", systemImage: "arrow.clockwise") { model.retry(record.id) }
+        }
         Button("收起", systemImage: "chevron.up") { withAnimation { model.toggle(record.id) } }
         Divider()
         if record.kind == .highlight {
@@ -214,6 +225,11 @@ struct NoteCard: View {
         } else {
             Button("删除批注", systemImage: "trash", role: .destructive) { withAnimation { model.delete(record.id) } }
         }
+    }
+
+    private var retranslateButton: some View {
+        Button("重新翻译", systemImage: "arrow.clockwise") { model.retry(record.id) }
+            .disabled(activity != nil)
     }
 
     /// A word card names the sentence it was looked up in; a tap opens that sentence's card.
@@ -330,43 +346,52 @@ struct NoteCard: View {
     @ViewBuilder private var answer: some View {
         switch record.replyState {
         case .failed:
-            VStack(alignment: .leading, spacing: Theme.rhythm) {
-                Text(record.replyError ?? String(localized: "没有拿到回答。"))
-                    .font(Theme.footnoteFont)
-                    .foregroundStyle(Theme.error)
-                HStack {
-                    Button("重试") { model.retry(record.id) }
-                    if record.replyError?.contains("API key") == true {
-                        Button("打开设置") { model.showSettings = true }
-                    }
-                }
-                .font(Theme.actionFont)
-                .buttonStyle(.bordered)
-            }
+            failure(record.replyError ?? String(localized: "没有拿到回答。"))
         case .pending:
             Text("正在思考…").font(Theme.footnoteFont).foregroundStyle(Theme.secondaryInk)
         default:
             if let word = study.word {
                 WordCardView(card: word)
             } else if let text = record.replyText {
-                answerText(text)
-                    .lineLimit(compact ? Theme.Card.compactLines : nil)
-                    .textSelection(.enabled)
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { shownHeight = $0 }
-                    .background(alignment: .top) {
-                        if compact {
-                            answerText(text).hidden()
-                                .onGeometryChange(for: CGFloat.self, of: \.size.height) { fullHeight = $0 }
-                        }
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                    if isTranslation, !text.isEmpty {
+                        NoteParts.heading(String(localized: "译文"))
+                            .accessibilityAddTraits(.isHeader)
                     }
+                    Text(text)
+                        .font(isTranslation ? Theme.Card.translationFont : Theme.noteFont)
+                        .lineSpacing(Theme.lineSpacing)
+                        .foregroundStyle(Theme.ink)
+                        .modifier(NoteLineLimit(lines: compact ? Theme.Card.compactLines : nil, truncated: $answerTruncated))
+                        .textSelection(.enabled)
+                }
             }
+        }
+    }
+
+    private func failure(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: Theme.rhythm) {
+            Text(message)
+                .font(Theme.footnoteFont)
+                .foregroundStyle(Theme.error)
+            HStack {
+                if isTranslation {
+                    retranslateButton
+                } else {
+                    Button("重试") { model.retry(record.id) }
+                }
+                if record.replyError?.contains("API key") == true {
+                    Button("打开设置") { model.showSettings = true }
+                }
+            }
+            .font(Theme.actionFont)
+            .buttonStyle(.bordered)
         }
     }
 
     /// Key expressions, then the grammar walk-through or the button that asks for it.
     @ViewBuilder private var studyParts: some View {
         if let items = study.keyItems?.items, !items.isEmpty {
-            NoteParts.divider
             KeyItemsView(items: compact ? Array(items.prefix(NoteParts.compactKeyItems)) : items)
         }
         if activity == .keyItems {
@@ -422,35 +447,96 @@ struct NoteCard: View {
         }
     }
 
+    private var showsExpand: Bool { showsThread && truncated }
+
     @ViewBuilder private var footer: some View {
-        if canFollowUp || truncated {
-            HStack(spacing: Theme.Space.regular) {
-                if canFollowUp {
-                    Button { withAnimation(.smooth(duration: 0.3)) { model.openConversation(record.id, compose: true) } } label: {
-                        Label("追问", systemImage: "arrow.turn.down.right")
+        if showsRetranslateInFooter || (showsThread && canFollowUp) || showsExpand {
+            VStack(alignment: .leading, spacing: 0) {
+                NoteParts.divider
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Theme.Space.generous) {
+                        replyActions
+                        if showsExpand {
+                            Spacer(minLength: 0)
+                            expandButton
+                        }
                     }
-                }
-                Spacer(minLength: 0)
-                if truncated {
-                    Button { withAnimation(.smooth(duration: 0.3)) { model.expand(record.id) } } label: {
-                        Label("展开全文", systemImage: "sidebar.right")
+                    VStack(alignment: .leading, spacing: 0) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: Theme.Space.generous) { replyActions }
+                            VStack(alignment: .leading, spacing: 0) { replyActions }
+                        }
+                        if showsExpand { expandButton }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .font(Theme.actionFont)
+                .buttonStyle(NoteFooterButtonStyle())
             }
-            .font(Theme.actionFont)
-            .foregroundStyle(record.color.ink)
-            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder private var replyActions: some View {
+        if showsThread, canFollowUp {
+            Button { withAnimation(.smooth(duration: 0.3)) { model.openConversation(record.id, compose: true) } } label: {
+                Label("追问", systemImage: "bubble.left")
+                    .padding(.horizontal, Theme.Space.medium)
+                    .padding(.vertical, Theme.Space.compact)
+                    .foregroundStyle(Theme.accent)
+                    .background(Theme.accent.opacity(0.09), in: Capsule())
+            }
+        }
+        if showsRetranslateInFooter {
+            retranslateButton.foregroundStyle(Theme.secondaryInk)
+        }
+    }
+
+    private var expandButton: some View {
+        Button { withAnimation(.smooth(duration: 0.3)) { model.expand(record.id) } } label: {
+            HStack(spacing: Theme.Space.small) {
+                Text("展开全文")
+                Image(systemName: "chevron.forward").font(Theme.captionFont)
+            }
+            .foregroundStyle(Theme.ink)
         }
     }
 }
 
-private extension NoteCard {
-    func answerText(_ text: String) -> some View {
-        Text(text)
-            .font(Theme.noteFont)
-            .lineSpacing(Theme.lineSpacing)
-            .foregroundStyle(Theme.ink)
+/// Keep each action easy to tap without giving a reading note a full toolbar.
+private struct NoteFooterButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.65 : 1) : 0.45)
+    }
+}
+
+/// Offers the full note when either the passage or the answer wraps past its preview.
+private struct NoteLineLimit: ViewModifier {
+    let lines: Int?
+    @Binding var truncated: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .lineLimit(lines)
             .fixedSize(horizontal: false, vertical: true)
+            .background {
+                if lines != nil {
+                    GeometryReader { visible in
+                        let visibleHeight = visible.size.height
+                        content
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .hidden()
+                            .onGeometryChange(for: Bool.self) { full in
+                                full.size.height > visibleHeight + 1
+                            } action: { truncated = $0 }
+                    }
+                }
+            }
     }
 }
 

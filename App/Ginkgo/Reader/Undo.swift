@@ -108,8 +108,8 @@ extension ReaderModel {
         }
     }
 
-    /// Every annotation in the book, ink included, as it is now.
-    var allRecords: [AnnotationRecord] { book.annotations ?? [] }
+    /// SwiftData keeps pending deletions in the relationship until it saves.
+    var allRecords: [AnnotationRecord] { (book.annotations ?? []).filter { !$0.isDeleted } }
 
     /// Back to the book as imported, as one undoable step: undo brings every mark, note (with its answer) and
     /// page of ink back.
@@ -149,8 +149,19 @@ extension ReaderModel {
     }
 
     /// Ink still waiting to be read is settled first, so undo takes back the last thing done, not the one before.
-    func undo() { pageInk.flushPending(); undoManager?.undo(); refreshUndoState() }
-    func redo() { pageInk.flushPending(); undoManager?.redo(); refreshUndoState() }
+    func undo() {
+        guard !pageInk.isUsingTool else { return }
+        pageInk.flushPending()
+        if let manager = undoManager, manager.canUndo { manager.undo() }
+        refreshUndoState()
+    }
+
+    func redo() {
+        guard !pageInk.isUsingTool else { return }
+        pageInk.flushPending()
+        if let manager = undoManager, manager.canRedo { manager.redo() }
+        refreshUndoState()
+    }
 
     func refreshUndoState() {
         DispatchQueue.main.async { [weak self] in

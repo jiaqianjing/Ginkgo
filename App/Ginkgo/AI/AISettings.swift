@@ -8,8 +8,9 @@ import Observation
 final class AISettings {
     static let shared = AISettings()
 
-    private let defaults = UserDefaults.standard
-    private let keys = KeyStore()
+    private let defaults: UserDefaults
+    private let keys: KeyStore
+    private let makeClient: (AIProviderKind, String, String) -> AIClient
 
     var provider: AIProviderKind {
         didSet { defaults.set(provider.rawValue, forKey: "ai.provider") }
@@ -27,7 +28,13 @@ final class AISettings {
     // Each language in its own name, whatever the interface language. l10n-ignore
     static let languages = ["简体中文", "繁體中文", "English", "日本語", "한국어", "Français", "Deutsch", "Español"]  // l10n-ignore
 
-    private init() {
+    init(defaults: UserDefaults = .standard, keys: KeyStore = KeyStore(),
+         makeClient: @escaping (AIProviderKind, String, String) -> AIClient = { kind, key, model in
+             kind.client(apiKey: key, model: model)
+         }) {
+        self.defaults = defaults
+        self.keys = keys
+        self.makeClient = makeClient
         provider = AIProviderKind(rawValue: defaults.string(forKey: "ai.provider") ?? "") ?? .openAI
         readerLanguage = defaults.string(forKey: "ai.readerLanguage") ?? Self.systemLanguage
         learnerLevel = LearnerLevel(rawValue: defaults.string(forKey: "ai.learnerLevel") ?? "") ?? .intermediate
@@ -106,15 +113,12 @@ final class AISettings {
         consentRevision += 1
     }
 
-    /// A request would go out now but the reader hasn't agreed yet. Without a key it fails as before instead.
-    var needsConsent: Bool { hasKey && !hasConsent(for: provider) }
-
     static func consentKey(_ p: AIProviderKind) -> String { "ai.consent.\(p.rawValue)" }
 
     func client() throws -> (AIClient, label: String) {
         guard let key = key(for: provider) else { throw AIError.missingKey }
         let model = effectiveModel(for: provider)
-        return (provider.client(apiKey: key, model: model), "\(provider.displayName) · \(model)")
+        return (makeClient(provider, key, model), "\(provider.displayName) · \(model)")
     }
 
     private static var systemLanguage: String {

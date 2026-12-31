@@ -768,6 +768,22 @@
         }
       }
     },
+    "原文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原文"
+          }
+        }
+      }
+    },
     "去 %@ 创建 key": {
       "localizations": {
         "en": {
@@ -1552,22 +1568,6 @@
         }
       }
     },
-    "换颜色，现在是%@色": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change color, now %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "换颜色，现在是%@色"
-          }
-        }
-      }
-    },
     "接着问，比如：能再举个例子吗？": {
       "localizations": {
         "en": {
@@ -2204,18 +2204,18 @@
         }
       }
     },
-    "用手指画：跟随系统时，用过 Apple Pencil 就只有笔能画，手指滚动和选字；没有笔的 iPad 用手指画，双指滚动。拿起工具时，双指轻点页面撤销上一步。系统手势始终可用：三指左滑撤销，三指右滑重做，三指轻点弹出编辑栏；接键盘时用 ⌘Z 和 ⇧⌘Z。": {
+    "用手指画：跟随系统时，用过 Apple Pencil 就只有笔能画，手指滚动和选字；没有笔的 iPad 用手指画，双指滚动。开启双指轻点撤销后，抬笔再用双指轻点页面可撤销上一步。系统手势始终可用：三指左滑撤销，三指右滑重做，三指轻点弹出编辑栏；接键盘时用 ⌘Z 和 ⇧⌘Z。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drawing with fingers: following the system, once you've used Apple Pencil only the Pencil draws and fingers scroll and select; on an iPad without a Pencil, fingers draw and two fingers scroll. With a tool picked up, a two-finger tap undoes the last step. System gestures always work: three-finger swipe left to undo, right to redo, three-finger tap for the edit bar; with a keyboard, ⌘Z and ⇧⌘Z."
+            "value": "Drawing with fingers: following the system, once you've used Apple Pencil only the Pencil draws and fingers scroll and select; on an iPad without a Pencil, fingers draw and two fingers scroll. With two-finger tap to undo enabled, lift the pen and tap the page with two fingers to undo. System gestures always work: three-finger swipe left to undo, right to redo, three-finger tap for the edit bar; with a keyboard, ⌘Z and ⇧⌘Z."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用手指画：跟随系统时，用过 Apple Pencil 就只有笔能画，手指滚动和选字；没有笔的 iPad 用手指画，双指滚动。拿起工具时，双指轻点页面撤销上一步。系统手势始终可用：三指左滑撤销，三指右滑重做，三指轻点弹出编辑栏；接键盘时用 ⌘Z 和 ⇧⌘Z。"
+            "value": "用手指画：跟随系统时，用过 Apple Pencil 就只有笔能画，手指滚动和选字；没有笔的 iPad 用手指画，双指滚动。开启双指轻点撤销后，抬笔再用双指轻点页面可撤销上一步。系统手势始终可用：三指左滑撤销，三指右滑重做，三指轻点弹出编辑栏；接键盘时用 ⌘Z 和 ⇧⌘Z。"
           }
         }
       }
@@ -2556,6 +2556,22 @@
         }
       }
     },
+    "译文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "译文"
+          }
+        }
+      }
+    },
     "语法分析": {
       "localizations": {
         "en": {
@@ -2712,6 +2728,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新回答"
+          }
+        }
+      }
+    },
+    "重新翻译": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate again"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新翻译"
+          }
+        }
+      }
+    },
+    "重新翻译失败，已保留上次译文。%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t translate again. Your previous translation is still here. %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新翻译失败，已保留上次译文。%@"
           }
         }
       }
@@ -2888,6 +2936,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "："
+          }
+        }
+      }
+    },
+    "换颜色，现在是%@色": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change color, now %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换颜色，现在是%@色"
           }
         }
       }

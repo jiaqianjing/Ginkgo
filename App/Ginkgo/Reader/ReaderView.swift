@@ -192,9 +192,9 @@ private struct ReaderContent: View {
         // Buttons answer it; the binding never dismisses on its own, so a tap can't count as both answers.
         .alert(model.askingConsent.map { String(localized: "把文字发给 \($0.displayName)？") } ?? "",
                isPresented: Binding(get: { model.askingConsent != nil }, set: { _ in }),
-               presenting: model.askingConsent) { _ in
-            Button("同意并发送") { model.answerConsent(true) }
-            Button("取消", role: .cancel) { model.answerConsent(false) }
+               presenting: model.askingConsent) { provider in
+            Button("同意并发送") { model.answerConsent(true, for: provider) }
+            Button("取消", role: .cancel) { model.answerConsent(false, for: provider) }
         } message: { provider in
             Text(ConsentText.message(provider))
         }

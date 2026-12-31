@@ -37,7 +37,8 @@ struct ConversationPanel: View {
                     .padding(Theme.cardInset)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .onAppear { proxy.scrollTo(bottomID, anchor: .bottom) }
+                .defaultScrollAnchor(record.taskRaw == AITask.translate.tag && !model.composeOnOpen ? .top : .bottom,
+                                     for: .initialOffset)
                 .onChange(of: record.thread.count) { _, _ in
                     withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo(bottomID, anchor: .bottom) }
                 }
@@ -65,15 +66,17 @@ struct ConversationPanel: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: Theme.rhythm) {
-            // The passage this conversation is about; the card below carries the colour and kind.
-            Text(record.anchor?.quote ?? "")
-                .font(Theme.quoteFont)
-                .foregroundStyle(Theme.secondaryInk)
-                .lineLimit(3)
-                .padding(.leading, Theme.Space.medium)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(record.color.ink.opacity(Theme.quoteRuleOpacity)).frame(width: Theme.noteRuleWidth)
-                }
+            // Translations already show the complete passage in the scrollable card.
+            if record.taskRaw != AITask.translate.tag {
+                Text(record.anchor?.quote ?? "")
+                    .font(Theme.quoteFont)
+                    .foregroundStyle(Theme.secondaryInk)
+                    .lineLimit(3)
+                    .padding(.leading, Theme.Space.medium)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(record.color.ink.opacity(Theme.quoteRuleOpacity)).frame(width: Theme.noteRuleWidth)
+                    }
+            }
             Spacer(minLength: 0)
             Button { withAnimation(.smooth(duration: 0.3)) { model.closeConversation() } } label: {
                 Image(systemName: "xmark").font(Theme.panelIconFont)
