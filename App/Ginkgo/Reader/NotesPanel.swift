@@ -6,6 +6,7 @@ import SwiftUI
 struct NotesPanel: View {
     let model: ReaderModel
     @State private var filter: Filter = .all
+    @State private var query = ""
     @State private var shareURL: URL?
     @State private var exportError: String?
     @State private var confirmClear = false
@@ -22,7 +23,7 @@ struct NotesPanel: View {
         }
     }
 
-    private var items: [AnnotationRecord] {
+    private var filteredByKind: [AnnotationRecord] {
         model.annotations.filter { r in
             switch filter {
             case .all: r.kind != .ink
@@ -30,6 +31,10 @@ struct NotesPanel: View {
             case .highlights: r.kind != .ink && !r.hasNote
             }
         }
+    }
+
+    private var items: [AnnotationRecord] {
+        filteredByKind.filter { $0.matchesSearch(query) }
     }
 
     var body: some View {
@@ -64,10 +69,42 @@ struct NotesPanel: View {
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, Theme.cardInset)
-            .padding(.vertical, Theme.rhythm)
+            .padding(.top, Theme.rhythm)
+            .padding(.bottom, Theme.Space.regular)
+            if !model.annotations.filter({ $0.kind != .ink }).isEmpty {
+                HStack(spacing: Theme.Space.regular) {
+                    Image(systemName: "magnifyingglass")
+                        .font(Theme.footnoteFont)
+                        .foregroundStyle(Theme.secondaryInk)
+                    TextField("搜索原文或批注", text: $query)
+                        .font(Theme.footnoteFont)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(Theme.footnoteFont)
+                                .foregroundStyle(Theme.secondaryInk)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清除搜索")
+                    }
+                }
+                .padding(.horizontal, Theme.Space.medium)
+                .padding(.vertical, Theme.Space.regular)
+                .background(RoundedRectangle(cornerRadius: Theme.cardRadius).fill(Theme.margin))
+                .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius).strokeBorder(Theme.rule, lineWidth: Theme.hairline) }
+                .padding(.horizontal, Theme.cardInset)
+                .padding(.bottom, Theme.Space.regular)
+            }
             if items.isEmpty {
-                ContentUnavailableView("还没有批注", systemImage: "highlighter",
-                                       description: Text("选中文字后高亮或向 AI 提问，批注会按页码出现在这里。"))
+                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView("没有匹配的批注", systemImage: "magnifyingglass",
+                                           description: Text("换个关键词试试。"))
+                } else {
+                    ContentUnavailableView("还没有批注", systemImage: "highlighter",
+                                           description: Text("选中文字后高亮或向 AI 提问，批注会按页码出现在这里。"))
+                }
             } else {
                 List {
                     ForEach(items, id: \.id) { record in
@@ -113,6 +150,8 @@ private struct NoteRow: View {
                 HStack {
                     if record.hasNote {
                         Text(record.taskLabel).font(Theme.metadataFont).foregroundStyle(record.color.ink)
+                    } else {
+                        Text(record.markLabel).font(Theme.captionFont).foregroundStyle(Theme.secondaryInk)
                     }
                     Spacer()
                     if case .pdf(let a)? = record.anchor {

@@ -78,6 +78,35 @@ struct ConversationPanel: View {
                     }
             }
             Spacer(minLength: 0)
+            if model.notes.count > 1 {
+                HStack(spacing: 0) {
+                    let prev = model.neighborNote(from: record.id, offset: -1)
+                    let next = model.neighborNote(from: record.id, offset: 1)
+                    Button {
+                        if let prev { withAnimation(.smooth(duration: 0.25)) { model.reveal(prev.id) } }
+                    } label: {
+                        Image(systemName: "chevron.up").font(Theme.footnoteFont.weight(.semibold))
+                            .frame(width: 32, height: Theme.panelControlSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(prev != nil ? Theme.secondaryInk : Theme.rule)
+                    .disabled(prev == nil)
+                    .accessibilityLabel("上一条批注")
+
+                    Button {
+                        if let next { withAnimation(.smooth(duration: 0.25)) { model.reveal(next.id) } }
+                    } label: {
+                        Image(systemName: "chevron.down").font(Theme.footnoteFont.weight(.semibold))
+                            .frame(width: 32, height: Theme.panelControlSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(next != nil ? Theme.secondaryInk : Theme.rule)
+                    .disabled(next == nil)
+                    .accessibilityLabel("下一条批注")
+                }
+            }
             Button { withAnimation(.smooth(duration: 0.3)) { model.closeConversation() } } label: {
                 Image(systemName: "xmark").font(Theme.panelIconFont)
                     .frame(width: Theme.panelControlSize, height: Theme.panelControlSize)
@@ -193,6 +222,15 @@ extension ReaderModel {
     func closeConversation() {
         expanded = nil
         composeOnOpen = false
+    }
+
+    /// The previous (`offset == -1`) or next (`offset == 1`) AI note in reading order, if any.
+    func neighborNote(from id: UUID, offset: Int) -> AnnotationRecord? {
+        let all = notes
+        guard let idx = all.firstIndex(where: { $0.id == id }) else { return nil }
+        let target = idx + offset
+        guard all.indices.contains(target) else { return nil }
+        return all[target]
     }
 }
 

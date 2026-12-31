@@ -125,8 +125,9 @@ struct NoteCard: View {
     var floating = false
     /// Floating on the page: long answers are cut short and offer to open in the side column.
     var compact = false
-    /// Off in the conversation panel, which lays out the follow-up rounds itself and has its own box.
+    /// Off in the conversation panel, which lays out the follow-up rounds itself and has its own surface.
     var showsThread = true
+    private var embedded: Bool { !showsThread }
     @State private var quoteTruncated = false
     @State private var answerTruncated = false
     @State private var showEarlier = false
@@ -181,19 +182,29 @@ struct NoteCard: View {
             if showsThread { followUps }
             footer
         }
-        .padding(Theme.cardInset)
+        .padding(.leading, embedded ? Theme.Space.medium : Theme.cardInset)
+        .padding(.trailing, embedded ? 0 : Theme.cardInset)
+        .padding(.vertical, embedded ? Theme.Space.tiny : Theme.cardInset)
         .frame(width: width, alignment: .leading)
         .background {
-            RoundedRectangle(cornerRadius: Theme.cardRadius)
-                .fill(Theme.card)
-                .shadow(color: floating ? Theme.Card.floatingShadow : Theme.Card.marginShadow, radius: floating ? Theme.floatingShadow : Theme.Card.marginRadius, y: floating ? Theme.Card.floatingY : Theme.Card.marginY)
+            if !embedded {
+                RoundedRectangle(cornerRadius: Theme.cardRadius)
+                    .fill(Theme.card)
+                    .shadow(color: floating ? Theme.Card.floatingShadow : Theme.Card.marginShadow,
+                            radius: floating ? Theme.floatingShadow : Theme.Card.marginRadius,
+                            y: floating ? Theme.Card.floatingY : Theme.Card.marginY)
+            }
         }
         .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: Theme.Card.ruleRadius).fill(record.color.ink.opacity(Theme.Card.ruleOpacity)).frame(width: Theme.noteRuleWidth).padding(.vertical, Theme.cardInset)
+            RoundedRectangle(cornerRadius: Theme.Card.ruleRadius)
+                .fill(record.color.ink.opacity(Theme.Card.ruleOpacity))
+                .frame(width: Theme.noteRuleWidth)
+                .padding(.vertical, embedded ? Theme.Space.tiny : Theme.cardInset)
         }
         .overlay {
-            if model.focused == record.id {
-                RoundedRectangle(cornerRadius: Theme.cardRadius).strokeBorder(record.color.ink.opacity(Theme.Card.focusOpacity), lineWidth: Theme.Card.borderWidth)
+            if !embedded, model.focused == record.id {
+                RoundedRectangle(cornerRadius: Theme.cardRadius)
+                    .strokeBorder(record.color.ink.opacity(Theme.Card.focusOpacity), lineWidth: Theme.Card.borderWidth)
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
@@ -215,7 +226,11 @@ struct NoteCard: View {
         } else {
             Button("重新回答", systemImage: "arrow.clockwise") { model.retry(record.id) }
         }
-        Button("收起", systemImage: "chevron.up") { withAnimation { model.toggle(record.id) } }
+        Button("收起", systemImage: "chevron.up") {
+            withAnimation {
+                if embedded { model.closeConversation() } else { model.toggle(record.id) }
+            }
+        }
         Divider()
         if record.kind == .highlight {
             Button("删除批注，保留划线", systemImage: "text.badge.minus", role: .destructive) {
@@ -272,28 +287,24 @@ struct NoteCard: View {
         }
     }
 
-    /// The colour dot doubles as the colour menu.
+    /// Quiet header: colour dot & task badge on the left (tapping opens colour choices), status & menu on the right.
     private var header: some View {
         HStack(spacing: Theme.Space.compact) {
             Menu { colorChoices } label: {
-                Circle().fill(record.color.ink).frame(width: Theme.Card.dotSize, height: Theme.Card.dotSize)
-                    .frame(width: Theme.Card.dotHit, height: Theme.Card.dotHit)
-                    .contentShape(Rectangle())
+                HStack(spacing: Theme.Space.compact) {
+                    Circle().fill(record.color.ink).frame(width: Theme.Card.dotSize, height: Theme.Card.dotSize)
+                    Text(record.taskLabel)
+                        .font(Theme.labelFont)
+                        .foregroundStyle(record.color.ink)
+                }
+                .frame(minHeight: Theme.Card.dotHit)
+                .contentShape(Rectangle())
             }
-            .padding(-(Theme.Card.dotHit - Theme.Card.dotSize) / 2)
-            .accessibilityLabel("换颜色，现在是\(record.color.name)色")
-            Text(record.taskLabel)
-                .font(Theme.labelFont)
-                .foregroundStyle(record.color.ink)
+            .buttonStyle(.plain)
+            .padding(.vertical, -(Theme.Card.dotHit - 16) / 2)
+            .accessibilityLabel("\(record.taskLabel)，换颜色，现在是\(record.color.name)色")
             Spacer(minLength: 0)
             if working { ThinkingDots(color: record.color.ink) }
-            if model.focused == record.id {
-                ViewThatFits(in: .horizontal) {
-                    quickActions
-                    EmptyView()
-                }
-                .transition(.opacity)
-            }
             Menu { noteActions } label: {
                 Image(systemName: "ellipsis")
                     .font(Theme.labelFont)
@@ -304,35 +315,6 @@ struct NoteCard: View {
             .padding(-Theme.Space.compact)
             .accessibilityLabel("更多操作")
         }
-    }
-
-    /// On the card in focus: the colours and delete (card and mark together), one tap each. Keeping the mark
-    /// while dropping the note is in ⋯.
-    private var quickActions: some View {
-        HStack(spacing: 0) {
-            ForEach(HighlightColor.allCases, id: \.self) { color in
-                Button { withAnimation(.smooth(duration: 0.2)) { model.recolor(record.id, color) } } label: {
-                    Circle().fill(color.fill)
-                        .overlay { Circle().strokeBorder(color.ink.opacity(record.color == color ? Theme.Swatch.selectedOpacity : Theme.Swatch.idleOpacity),
-                                                         lineWidth: record.color == color ? Theme.Swatch.selectedBorder : Theme.Swatch.idleBorder) }
-                        .frame(width: Theme.Card.swatch, height: Theme.Card.swatch)
-                        .frame(width: Theme.Card.swatchHit, height: Theme.Card.dotHit)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("\(color.name)色")
-                .accessibilityAddTraits(record.color == color ? .isSelected : [])
-            }
-            Button(role: .destructive) { withAnimation { model.delete(record.id) } } label: {
-                Image(systemName: "trash")
-                    .font(Theme.labelFont)
-                    .foregroundStyle(Theme.error)
-                    .frame(width: Theme.Card.dotHit, height: Theme.Card.dotHit)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(record.kind == .highlight ? "删除划线和批注" : "删除批注")
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
     }
 
     @ViewBuilder private var colorChoices: some View {
@@ -652,32 +634,37 @@ struct NoteTab: View {
                 }
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: Theme.Tab.radius, bottomLeadingRadius: Theme.Tab.radius,
                                                   bottomTrailingRadius: Theme.Tab.tipRadius, topTrailingRadius: Theme.Tab.tipRadius))
-                .padding(Theme.Space.small)
+                .frame(width: Theme.Tab.hitWidth, height: Theme.Tab.hitHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(-Theme.Space.small)
+        .offset(x: -(Theme.Tab.hitWidth - Theme.Tab.width) / 2,
+                y: -(Theme.Tab.hitHeight - Theme.Tab.height) / 2)
         .accessibilityLabel(active ? "收起\(record.taskLabel)批注" : "打开\(record.taskLabel)批注")
     }
 }
 
 // MARK: - Style B: folded marks
 
-/// Portrait: a coloured tick in the page's right margin for each note; tapping it opens a card that floats just
-/// below the passage. In review mode every card is open.
+/// Portrait (and reading mode in wide windows): a coloured tab in the page's right margin for each note; tapping it
+/// opens a card that floats near the passage. Tabs on the same or adjacent lines stack so none hide behind another.
 struct FoldedNotesLayer: View {
     let model: ReaderModel
     let layout: ReaderLayout
 
     var body: some View {
         let tops = positions()
+        let tabs = Self.tabPositions(for: model.notes.map(\.id), geometry: model.geometry)
         ZStack(alignment: .topLeading) {
+            floatingConnectors(tops: tops)
+                .allowsHitTesting(false)
             ForEach(model.notes, id: \.id) { record in
                 if let g = model.geometry[record.id], let page = pageFrame(for: g) {
+                    let tabY = tabs[record.id] ?? (g.first.minY - 4)
                     NoteTab(record: record, active: model.isOpen(record.id)) {
                         withAnimation(.smooth(duration: 0.25)) { model.toggle(record.id) }
                     }
-                    .offset(x: page.maxX - Theme.Tab.width - Theme.Tab.edgeInset, y: g.first.minY - 4)
+                    .offset(x: page.maxX - Theme.Tab.width - Theme.Tab.edgeInset, y: tabY)
                     if model.isOpen(record.id), model.expanded != record.id, let top = tops[record.id] {
                         NoteCard(model: model, record: record, width: layout.floatingCardWidth, floating: true, compact: true)
                             .onGeometryChange(for: CGFloat.self, of: \.size.height) { model.cardHeights[record.id] = $0 }
@@ -689,12 +676,54 @@ struct FoldedNotesLayer: View {
         }
     }
 
+    /// Stacks edge tabs in reading order so a word card inside an annotated sentence keeps its own visible tab.
+    static func tabPositions(for noteIDs: [UUID], geometry: [UUID: NoteGeometry]) -> [UUID: CGFloat] {
+        let items = noteIDs.compactMap { id -> MarginLayout.Item<UUID>? in
+            guard let g = geometry[id] else { return nil }
+            return .init(id: id, anchorY: g.first.minY - 4, height: Theme.Tab.height)
+        }
+        return MarginLayout.stack(items, gap: Theme.Tab.gap)
+    }
+
+    /// Subtle hairline from a floating card back to its passage whenever the card had to flip above the line or
+    /// stack away from it.
+    private func floatingConnectors(tops: [UUID: CGFloat]) -> some View {
+        Canvas { ctx, _ in
+            for record in model.notes where model.isOpen(record.id) && model.expanded != record.id {
+                guard let g = model.geometry[record.id], let page = pageFrame(for: g), let top = tops[record.id] else { continue }
+                let h = model.cardHeights[record.id] ?? 100
+                let x0 = cardX(page)
+                let cardBottom = top + h
+                let flippedAbove = cardBottom <= g.first.minY + 4
+                let pushedDown = top > g.union.maxY + 18
+                guard flippedAbove || pushedDown else { continue }
+                let targetRect = flippedAbove ? g.first : (g.lines.last ?? g.union)
+                let anchorX = min(max(targetRect.midX, x0 + 20), x0 + layout.floatingCardWidth - 20)
+                let startY = flippedAbove ? cardBottom : top
+                let endY = flippedAbove ? targetRect.minY - 2 : targetRect.maxY + 2
+                guard abs(endY - startY) > 3 else { continue }
+                var path = Path()
+                path.move(to: CGPoint(x: anchorX, y: startY))
+                let midY = (startY + endY) / 2
+                path.addCurve(to: CGPoint(x: min(max(targetRect.midX, page.minX + 16), page.maxX - 16), y: endY),
+                              control1: CGPoint(x: anchorX, y: midY),
+                              control2: CGPoint(x: min(max(targetRect.midX, page.minX + 16), page.maxX - 16), y: midY))
+                let strong = model.focused == record.id
+                let color = record.color.ink.opacity(strong ? Theme.Connector.focusedOpacity : Theme.Connector.idleOpacity)
+                ctx.stroke(path, with: .color(color), lineWidth: strong ? Theme.Connector.focusedWidth : Theme.Connector.idleWidth)
+            }
+        }
+    }
+
     private func pageFrame(for g: NoteGeometry) -> CGRect? {
         model.pageFrames.first { $0.intersects(g.first) } ?? model.pageFrames.first
     }
 
     private func cardX(_ page: CGRect) -> CGFloat {
-        min(max(page.maxX - layout.floatingCardWidth - 36, 16), layout.size.width - layout.floatingCardWidth - 16)
+        // When wide reading leaves desk room beside the page, slide the floating card outward so less text is covered.
+        let rightDesk = max(0, layout.pageWidth - page.maxX - 20)
+        let preferred = page.maxX - layout.floatingCardWidth - 36 + rightDesk
+        return min(max(preferred, 16), layout.pageWidth - layout.floatingCardWidth - 16)
     }
 
     private func positions() -> [UUID: CGFloat] {
@@ -727,10 +756,21 @@ struct FoldedNotesLayer: View {
 
 // MARK: - Menus
 
-/// Shown under a text selection: highlight colours, then the AI actions.
+/// Shown under a text selection (or above it near the bottom of the screen): highlight colours, then the AI actions.
 struct SelectionMenu: View {
     let model: ReaderModel
     let layout: ReaderLayout
+
+    /// Places a floating capsule below `rect`, flipping above it when near the bottom edge so selected words stay visible.
+    static func menuY(for rect: CGRect, viewportHeight: CGFloat, chromeVisible: Bool) -> CGFloat {
+        let below = rect.maxY + Theme.MenuLayout.offset
+        let bottomLimit = viewportHeight - Theme.MenuLayout.bottomMargin
+        if below <= bottomLimit { return below }
+        let topLimit = chromeVisible ? Theme.MenuLayout.topTrayClearance : Theme.MenuLayout.topPlainClearance
+        let above = rect.minY - Theme.MenuLayout.offset
+        if above >= topLimit { return above }
+        return min(max(below, topLimit), bottomLimit)
+    }
 
     var body: some View {
         if let rect = model.selectionRect, let selection = model.selection {
@@ -746,7 +786,7 @@ struct SelectionMenu: View {
                 }.accessibilityLabel("复制"))
             )
             .position(x: min(max(rect.midX, halfWidth + Theme.menuInset), layout.pageWidth - halfWidth - Theme.menuInset),
-                      y: min(rect.maxY + 36, layout.size.height - 60))
+                      y: Self.menuY(for: rect, viewportHeight: layout.size.height, chromeVisible: model.chromeVisible))
             .transition(.scale(scale: 0.92).combined(with: .opacity))
         }
     }
@@ -773,7 +813,7 @@ struct AnnotationMenu: View {
                 }.accessibilityLabel("删除高亮"))
             )
             .position(x: min(max(g.union.midX, halfWidth + Theme.menuInset), layout.pageWidth - halfWidth - Theme.menuInset),
-                      y: min(g.union.maxY + 36, layout.size.height - 60))
+                      y: SelectionMenu.menuY(for: g.union, viewportHeight: layout.size.height, chromeVisible: model.chromeVisible))
             .transition(.scale(scale: 0.92).combined(with: .opacity))
         }
     }

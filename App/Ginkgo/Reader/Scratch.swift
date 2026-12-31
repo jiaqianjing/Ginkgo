@@ -65,7 +65,7 @@ struct ScratchSheet: View {
         VStack(spacing: 0) {
             BackSwipeBlocker().frame(width: 0, height: 0)
             HStack(spacing: Theme.Space.small) {
-                Label("草稿", systemImage: "pencil.and.scribble")
+                Label("草稿", systemImage: "note.text")
                     .font(Theme.labelFont)
                     .foregroundStyle(Theme.ink)
                 Spacer()

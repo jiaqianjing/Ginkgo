@@ -105,8 +105,15 @@ struct PDFKitView: UIViewRepresentable {
             // A live mark wins over scrolling; it fails at once when no marking tool is chosen, so scrolling is not delayed.
             if let markGesture { scroll.panGestureRecognizer.require(toFail: markGesture) }
             observations = [
-                scroll.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
-                    MainActor.assumeIsolated { self?.model.recompute() }
+                scroll.observe(\.contentOffset, options: [.old, .new]) { [weak self] _, change in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        if let old = change.oldValue, let now = change.newValue,
+                           abs(now.y - old.y) > 0.5 || abs(now.x - old.x) > 0.5 {
+                            self.model.wakeFolio()
+                        }
+                        self.model.recompute()
+                    }
                 },
                 scroll.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
                     MainActor.assumeIsolated { self?.model.recompute() }
@@ -169,7 +176,7 @@ struct PDFKitView: UIViewRepresentable {
                 return
             }
             if model.expanded != nil || (model.mode == .reading && !model.peeked.isEmpty) {
-                withAnimation(.smooth(duration: 0.25)) { model.foldAll() }
+                withAnimation(.smooth(duration: 0.25)) { _ = model.foldAll() }
                 return
             }
             if model.focused != nil {
@@ -332,10 +339,24 @@ final class UndoTap: UITapGestureRecognizer {
 final class ReaderPDFView: PDFView {
     var onLayout: (() -> Void)?
     private var lastWidth: CGFloat = 0
+    /// User pinch-zoom relative to the comfortable fitted width, preserved across sidebar and window resizes.
+    private(set) var zoomMultiplier: CGFloat = 1
+    private var baseFitScale: CGFloat = 0
+    private var applyingScale = false
+    private var scaleObserver: NSObjectProtocol?
     /// The line kept at the top while the width animates (see `layoutSubviews`).
     private var resizeAnchor: (PDFPage, CGPoint)?
     private var anchorRelease: DispatchWorkItem?
     let pencilInteraction = UIPencilInteraction()
+
+    /// Caps portrait-shaped book pages to a comfortable reading column on wide landscape screens while letting
+    /// portrait windows fill their width and landscape slides use a wider column.
+    static func comfortableFitScale(rawFit: CGFloat, viewWidth: CGFloat, pageSize: CGSize) -> CGFloat {
+        guard rawFit > 0, viewWidth > 0 else { return rawFit }
+        let isSlide = pageSize.width > pageSize.height * 1.05
+        let maxColumn = isSlide ? Theme.Reader.maxSlideWidth : Theme.Reader.maxPageWidth
+        return rawFit * min(1, maxColumn / viewWidth)
+    }
 
     // First responder, so ⌘Z and the system three-finger undo gestures reach the window's undo manager.
     override var canBecomeFirstResponder: Bool { true }
@@ -344,6 +365,25 @@ final class ReaderPDFView: PDFView {
         super.didMoveToWindow()
         if window != nil { DispatchQueue.main.async { [weak self] in self?.becomeFirstResponder() } }
         guardKeyboard(window != nil)
+        observeUserZoom(window != nil)
+    }
+
+    private func observeUserZoom(_ on: Bool) {
+        if !on {
+            scaleObserver.map(NotificationCenter.default.removeObserver)
+            scaleObserver = nil
+            return
+        }
+        guard scaleObserver == nil else { return }
+        scaleObserver = NotificationCenter.default.addObserver(forName: .PDFViewScaleChanged, object: self, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.noteUserZoom() }
+        }
+    }
+
+    func noteUserZoom() {
+        guard !applyingScale, resizeAnchor == nil, baseFitScale > 0, bounds.width > 0 else { return }
+        let ratio = scaleFactor / baseFitScale
+        zoomMultiplier = abs(ratio - 1) < 0.02 ? 1 : min(max(ratio, 0.5), 5)
     }
 
     private var keyboardGuard: NSObjectProtocol?
@@ -411,9 +451,17 @@ final class ReaderPDFView: PDFView {
                 resizeAnchor = (page, convert(top, to: page))
             }
             let page = currentPage
-            minScaleFactor = scaleFactorForSizeToFit * 0.5
-            maxScaleFactor = scaleFactorForSizeToFit * 5
-            scaleFactor = scaleFactorForSizeToFit
+            let rawFit = scaleFactorForSizeToFit
+            let pageBounds = (page ?? document?.page(at: 0))?.bounds(for: displayBox) ?? .zero
+            let base = Self.comfortableFitScale(rawFit: rawFit, viewWidth: bounds.width, pageSize: pageBounds.size)
+            if base > 0 {
+                applyingScale = true
+                minScaleFactor = base * 0.5
+                maxScaleFactor = max(rawFit, base) * 5
+                baseFitScale = base
+                scaleFactor = min(max(base * zoomMultiplier, minScaleFactor), maxScaleFactor)
+                applyingScale = false
+            }
             if let (anchorPage, point) = resizeAnchor, let scroll = firstSubview(of: UIScrollView.self) {
                 let now = convert(point, from: anchorPage)
                 var offset = scroll.contentOffset
@@ -455,3 +503,4 @@ extension UIResponder {
 
     @objc private func captureFirstResponder() { UIResponder.found = self }
 }
+

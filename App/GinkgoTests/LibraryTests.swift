@@ -600,6 +600,10 @@ struct MarkSegmentTests {
         #expect(String(localized: "\(1) 条 AI 批注", bundle: en, locale: Locale(identifier: "en")) == "1 AI note")
         #expect(String(localized: "\(3) 条 AI 批注", bundle: en, locale: Locale(identifier: "en")) == "3 AI notes")
         #expect(String(localized: "读到第 \(4) / \(10) 页", bundle: en) == "Page 4 of 10")
+        #expect(String(localized: "目录与页码", bundle: en) == "Contents & Pages")
+        #expect(String(localized: "回到第 \(12) 页", bundle: en) == "Back to page 12")
+        #expect(String(localized: "\(1) 条批注", bundle: en, locale: Locale(identifier: "en")) == "1 annotation")
+        #expect(String(localized: "\(5) 条批注", bundle: en, locale: Locale(identifier: "en")) == "5 annotations")
     }
 
     @Test func bothLanguagesShip() {
@@ -705,4 +709,135 @@ struct MarkSegmentTests {
 private final class WritingTestPDFView: PDFView {
     private let history = UndoManager()
     override var undoManager: UndoManager? { history }
+}
+
+@MainActor @Suite struct ReaderUXOptimizationTests {
+    let context = ModelContext(try! Persistence.memoryContainer())
+
+    @Test func sameLineNoteTabsStackWithoutOverlapping() {
+        let a = UUID(), b = UUID(), far = UUID()
+        let line = CGRect(x: 80, y: 200, width: 420, height: 22)
+        let word = CGRect(x: 240, y: 200, width: 90, height: 22)
+        let lower = CGRect(x: 80, y: 360, width: 300, height: 22)
+        let geometry: [UUID: NoteGeometry] = [
+            a: NoteGeometry(lines: [line]),
+            b: NoteGeometry(lines: [word]),
+            far: NoteGeometry(lines: [lower]),
+        ]
+        let tops = FoldedNotesLayer.tabPositions(for: [a, b, far], geometry: geometry)
+        let firstY = try! #require(tops[a])
+        let secondY = try! #require(tops[b])
+        let farY = try! #require(tops[far])
+        #expect(firstY == line.minY - 4)
+        #expect(secondY >= firstY + Theme.Tab.height + Theme.Tab.gap)
+        #expect(farY == lower.minY - 4)
+    }
+
+    @Test func selectionMenuFlipsAboveNearBottomEdge() {
+        let midRect = CGRect(x: 120, y: 300, width: 200, height: 24)
+        #expect(SelectionMenu.menuY(for: midRect, viewportHeight: 820, chromeVisible: true) == midRect.maxY + Theme.MenuLayout.offset)
+
+        let bottomRect = CGRect(x: 120, y: 760, width: 200, height: 24)
+        let flipped = SelectionMenu.menuY(for: bottomRect, viewportHeight: 820, chromeVisible: true)
+        #expect(flipped == bottomRect.minY - Theme.MenuLayout.offset)
+        #expect(flipped < bottomRect.minY)
+    }
+
+    @Test func comfortableFitScaleCapsWideBookPagesAndLeavesPortraitFullWidth() {
+        let bookPage = CGSize(width: 432, height: 648)
+        let slidePage = CGSize(width: 960, height: 540)
+        // Portrait iPad fills its width.
+        #expect(ReaderPDFView.comfortableFitScale(rawFit: 1.8, viewWidth: 834, pageSize: bookPage) == 1.8)
+        // Wide landscape iPad caps portrait book pages to Theme.Reader.maxPageWidth.
+        let wideScale = ReaderPDFView.comfortableFitScale(rawFit: 2.6, viewWidth: 1200, pageSize: bookPage)
+        #expect(abs(wideScale - 2.6 * (Theme.Reader.maxPageWidth / 1200)) < 0.001)
+        // Landscape slides get the wider slide column.
+        let slideScale = ReaderPDFView.comfortableFitScale(rawFit: 1.25, viewWidth: 1200, pageSize: slidePage)
+        #expect(abs(slideScale - 1.25 * (Theme.Reader.maxSlideWidth / 1200)) < 0.001)
+    }
+
+    @Test func userPinchZoomMultiplierSurvivesSidebarResize() throws {
+        let doc = try #require(PDFDocument(url: SamplePDF.writeFile()))
+        let view = ReaderPDFView(frame: CGRect(x: 0, y: 0, width: 1194, height: 834))
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.document = doc
+        view.layoutSubviews()
+        let initialScale = view.scaleFactor
+        #expect(initialScale > 0)
+
+        // Simulate a user pinching to zoom 1.35x.
+        view.scaleFactor = initialScale * 1.35
+        view.noteUserZoom()
+        #expect(abs(view.zoomMultiplier - 1.35) < 0.03)
+
+        // Opening the side column shrinks the PDFView width; user's relative zoom multiplier stays intact.
+        view.frame = CGRect(x: 0, y: 0, width: 764, height: 834)
+        view.layoutSubviews()
+        #expect(abs(view.zoomMultiplier - 1.35) < 0.03)
+        let expectedBase = ReaderPDFView.comfortableFitScale(rawFit: view.scaleFactorForSizeToFit,
+                                                             viewWidth: 764, pageSize: SamplePDF.pageSize)
+        #expect(abs(view.scaleFactor - expectedBase * view.zoomMultiplier) < 0.02)
+    }
+
+    @Test func revealingFromNotesPanelClosesPanelRecordsOriginAndStepsNeighbors() throws {
+        let book = try Library.importPDF(at: SamplePDF.writeFile(), into: context)
+        defer { Library.delete(book, from: context) }
+        let doc = try #require(PDFDocument(url: book.fileURL))
+        let model = ReaderModel(book: book, document: doc, context: context)
+
+        let firstSel = try #require(doc.findString("living fossil", withOptions: []).first)
+        let lastSel = try #require(doc.findString("ordinary work", withOptions: []).first)
+        let firstNote = try #require(model.highlight(firstSel, color: .yellow, merge: false))
+        firstNote.taskRaw = "explain"; firstNote.replyText = "早期活化石"; firstNote.replyState = .done
+        let lastNote = try #require(model.highlight(lastSel, color: .blue, merge: false))
+        lastNote.taskRaw = "translate"; lastNote.replyText = "平凡的工作"; lastNote.replyState = .done
+        model.reload()
+
+        #expect(model.neighborNote(from: firstNote.id, offset: -1) == nil)
+        #expect(model.neighborNote(from: firstNote.id, offset: 1)?.id == lastNote.id)
+        #expect(model.neighborNote(from: lastNote.id, offset: -1)?.id == firstNote.id)
+
+        model.showNotes = true
+        model.reveal(lastNote.id)
+        #expect(!model.showNotes)
+        #expect(model.jumpOriginPage == 0)
+        #expect(firstNote.matchesSearch("活化石"))
+        #expect(!firstNote.matchesSearch("不存在的词"))
+    }
+
+    @Test func outlineExtractionReadsNestedChaptersAndTracksActiveSection() throws {
+        let doc = try #require(PDFDocument(url: SamplePDF.writeFile()))
+        let root = PDFOutline()
+        let ch1 = PDFOutline()
+        ch1.label = "Chapter 1"
+        ch1.destination = PDFDestination(page: try #require(doc.page(at: 0)), at: .zero)
+        let sec1 = PDFOutline()
+        sec1.label = "Section 1.1"
+        sec1.action = PDFActionGoTo(destination: PDFDestination(page: try #require(doc.page(at: 1)), at: .zero))
+        ch1.insertChild(sec1, at: 0)
+        let ch2 = PDFOutline()
+        ch2.label = "Chapter 2"
+        ch2.destination = PDFDestination(page: try #require(doc.page(at: min(2, doc.pageCount - 1))), at: .zero)
+        root.insertChild(ch1, at: 0)
+        root.insertChild(ch2, at: 1)
+        doc.outlineRoot = root
+
+        let entries = OutlineEntry.extract(from: doc)
+        #expect(entries.map(\.title) == ["Chapter 1", "Section 1.1", "Chapter 2"])
+        #expect(entries.map(\.level) == [0, 1, 0])
+        #expect(OutlineEntry.activeID(in: entries, at: 0) == 0)
+        #expect(OutlineEntry.activeID(in: entries, at: 1) == 1)
+    }
+
+    @Test func renamingTrimsTitleIgnoresBlankAndKeepsPDFFile() throws {
+        let book = try Library.importPDF(at: SamplePDF.writeFile(), into: context)
+        defer { Library.delete(book, from: context) }
+        let filePath = book.fileURL.path
+        Library.rename(book, to: "   ", in: context)
+        #expect(book.title == "A Living Fossil")
+        Library.rename(book, to: "  银杏手记  ", in: context)
+        #expect(book.title == "银杏手记")
+        #expect(FileManager.default.fileExists(atPath: filePath))
+    }
 }

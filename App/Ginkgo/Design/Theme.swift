@@ -27,8 +27,8 @@ enum Theme {
     static let secondaryInk = adaptive(0x66616D, 0xB9B4C2)
     static let accent = adaptive(0x5951A3, 0xBDB5FF)
     static let rule = adaptive(0xD9D4CA, 0x46424E)
-    // A dark tint keeps floating glass legible even while it samples a white PDF page.
-    static let glassTint = dynamic(light: .clear, dark: UIColor.black.withAlphaComponent(0.78))
+    // A warm paper tint in light mode and dark tint in dark mode keep floating glass legible over high-contrast PDF text.
+    static let glassTint = dynamic(light: rgb(0xFAF7EF, alpha: 0.80), dark: UIColor.black.withAlphaComponent(0.78))
     static let swatchInk = Color.black.opacity(0.7)
     static let error = adaptive(0xA33838, 0xFFA6A0)
     static let emptyIconFont = Font.system(.largeTitle, design: .serif).weight(.light)
@@ -123,9 +123,27 @@ enum Theme {
         static let ratio: CGFloat = 0.72
         static let spineWidth: CGFloat = 3
         static let spine = Color.black.opacity(0.08)
+        static let border = Theme.dynamic(light: UIColor.black.withAlphaComponent(0.09),
+                                          dark: UIColor.white.withAlphaComponent(0.14))
         static let shadow = Color.black.opacity(0.16)
         static let shadowX: CGFloat = 2
         static let shadowY: CGFloat = 7
+    }
+    enum Reader {
+        /// Comfortable column width for portrait-shaped book pages on a wide landscape screen.
+        static let maxPageWidth: CGFloat = 840
+        /// Wider limit for landscape slide decks.
+        static let maxSlideWidth: CGFloat = 1120
+        /// How long the bottom page pill stays visible after scrolling or waking the chrome.
+        static let folioRestDelay: Double = 2.2
+        static let navigatorWidth: CGFloat = 340
+        static let navigatorMaxHeight: CGFloat = 440
+    }
+    enum MenuLayout {
+        static let offset: CGFloat = 38
+        static let bottomMargin: CGFloat = 64
+        static let topTrayClearance: CGFloat = 104
+        static let topPlainClearance: CGFloat = 56
     }
     /// A note's conversation in the side column.
     enum Conversation {
@@ -218,6 +236,9 @@ enum Theme {
     enum Tab {
         static let width: CGFloat = 26
         static let height: CGFloat = 24
+        static let gap: CGFloat = 8
+        static let hitWidth: CGFloat = 44
+        static let hitHeight: CGFloat = 32
         static let radius: CGFloat = 6
         static let tipRadius: CGFloat = 2
         static let edgeInset: CGFloat = 6
