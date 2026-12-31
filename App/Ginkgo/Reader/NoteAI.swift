@@ -16,6 +16,10 @@ extension ReaderModel {
         guard let record = annotation(id), let anchor = record.anchor else { return }
         let before = AnnotationSnapshot(record)
         registerUndo(String(localized: "AI 批注")) { $0.revert(to: before) }
+        let retranslating = task == .translate && record.taskRaw == task.tag
+        let previousTranslation = retranslating && record.replyState == .done ? before : nil
+        // A new translation replaces this answer. The reader's conversation still belongs to the same passage.
+        if !retranslating { record.thread = [] }
         record.taskRaw = task.tag
         switch task {
         case .ask(let q), .handwritten(let q): record.question = q
@@ -23,17 +27,28 @@ extension ReaderModel {
         }
         record.replyText = nil
         record.replyError = nil
-        record.thread = []
+        record.replyModel = nil
         record.study = StudyNote()
         record.replyState = .pending
-        peeked.insert(id)
+        if expanded != id { peeked.insert(id) }
         collapsed.remove(id)
         focused = id
 
-        let settings = AISettings.shared
         let context = passageContext(anchor)
-        let learning = task == .translate && settings.isLearning(anchor.quote)
-        let level = settings.learnerLevel
+        let learning = task == .translate && aiSettings.isLearning(anchor.quote)
+        let level = aiSettings.learnerLevel
+
+        func failed(_ message: String) {
+            if let previousTranslation {
+                record.replyText = previousTranslation.replyText
+                record.replyModel = previousTranslation.replyModel
+                record.studyData = previousTranslation.studyData
+                record.replyState = .done
+            } else {
+                record.replyState = .failed
+            }
+            record.replyError = message
+        }
 
         if learning, PassageShape.isLookup(anchor.quote) {
             // A word looked up inside a translated sentence: the card should read it the way that translation does.
@@ -42,36 +57,33 @@ extension ReaderModel {
                       let translation = parent.replyText, !translation.isEmpty else { return nil }
                 return (quote, translation)
             }
-            perform(id, .answer) { client in
+            perform(id, .answer, { client in
                 let request = PromptBuilder.wordCard(context: context, level: level, sentence: sentence)
                 let card = try StudyJSON.decode(WordCard.self, from: try await client.collect(request))
+                try Task.checkCancellation()
                 record.study = StudyNote(word: card)
                 record.replyText = card.summary
                 record.replyState = .done
-            } failed: { message in
-                record.replyError = message
-                record.replyState = .failed
-            }
+            }, failed: failed)
             return
         }
 
         let request = PromptBuilder.request(for: task, context: context, learning: learning)
-        perform(id, .answer) { [weak self] client in
+        perform(id, .answer, { [weak self] client in
             var text = ""
             for try await chunk in client.stream(request) {
+                try Task.checkCancellation()
                 text += chunk
                 record.replyText = text
                 record.replyState = .streaming
             }
+            try Task.checkCancellation()
             record.replyState = .done
             guard learning, let self else { return }
             try? self.context.save()
             self.busy[id] = .keyItems
             await self.loadKeyItems(record, context: context, translation: text, level: level, client: client)
-        } failed: { message in
-            record.replyError = message
-            record.replyState = .failed
-        }
+        }, failed: failed)
     }
 
     func retry(_ id: UUID) {
@@ -99,16 +111,16 @@ extension ReaderModel {
         collapsed.remove(id)
         focused = id
 
-        let settings = AISettings.shared
         let study = record.study
         let material = FollowUpMaterial(task: record.taskLabel, question: record.question, answer: record.replyText ?? "",
                                         keyItems: study.keyItems?.items ?? [], analysis: study.analysis?.summary)
-        let learning = record.taskRaw == "translate" && settings.isLearning(anchor.quote)
+        let learning = record.taskRaw == "translate" && aiSettings.isLearning(anchor.quote)
         let request = PromptBuilder.followUp(context: passageContext(anchor), material: material, history: history,
-                                             question: question, level: learning ? settings.learnerLevel : nil)
+                                             question: question, level: learning ? aiSettings.learnerLevel : nil)
         perform(id, .followUp) { client in
             var text = ""
             for try await chunk in client.stream(request) {
+                try Task.checkCancellation()
                 text += chunk
                 record.updateLastTurn { $0.answer = text }
             }
@@ -128,7 +140,7 @@ extension ReaderModel {
 
     func retryKeyItems(_ id: UUID) {
         guard let record = annotation(id), let anchor = record.anchor, let translation = record.replyText else { return }
-        let context = passageContext(anchor), level = AISettings.shared.learnerLevel
+        let context = passageContext(anchor), level = aiSettings.learnerLevel
         perform(id, .keyItems) { [weak self] client in
             await self?.loadKeyItems(record, context: context, translation: translation, level: level, client: client)
         } failed: { message in
@@ -142,6 +154,7 @@ extension ReaderModel {
         record.study.keyItemsError = nil
         do {
             let text = try await client.collect(PromptBuilder.keyItems(context: context, translation: translation, level: level))
+            try Task.checkCancellation()
             record.study.keyItems = try StudyJSON.decode(KeyItems.self, from: text)
         } catch {
             guard !Task.isCancelled else { return }
@@ -152,12 +165,13 @@ extension ReaderModel {
     /// The grammar walk-through, asked for from the card. Opens the note in full to show it.
     func analyze(_ id: UUID) {
         guard let record = annotation(id), let anchor = record.anchor, let translation = record.replyText else { return }
-        let context = passageContext(anchor), level = AISettings.shared.learnerLevel
+        let context = passageContext(anchor), level = aiSettings.learnerLevel
         let hint = record.study.keyItems?.analysisHint
         record.study.analysisError = nil
         expand(id)
         perform(id, .analysis) { client in
             let text = try await client.collect(PromptBuilder.analysis(context: context, translation: translation, hint: hint, level: level))
+            try Task.checkCancellation()
             record.study.analysis = try StudyJSON.decode(SentenceAnalysis.self, from: text)
         } failed: { message in
             record.study.analysisError = message
@@ -169,22 +183,32 @@ extension ReaderModel {
     /// One request at a time per note. A newer one replaces an older; `busy` tells the card what is in flight.
     private func perform(_ id: UUID, _ activity: NoteActivity, _ work: @escaping (AIClient) async throws -> Void,
                          failed: @escaping (String) -> Void) {
-        tasks[id]?.cancel()
+        cancelTask(id)
         busy[id] = activity
-        let settings = AISettings.shared
-        if settings.needsConsent {
-            let provider = settings.provider
-            hold(HeldRequest(note: id, send: { [weak self] in self?.perform(id, activity, work, failed: failed) },
+        // An outstanding consent prompt belongs to the same model and service the reader chose at the tap.
+        let provider = aiSettings.provider
+        let configuredClient = Result { try aiSettings.client() }
+        let send: () -> Void = { [weak self] in
+            self?.send(id, activity, using: configuredClient, work: work, failed: failed)
+        }
+        if case .success = configuredClient, !aiSettings.hasConsent(for: provider) {
+            hold(HeldRequest(note: id, send: send,
                              decline: { [weak self] in
                                  failed(String(localized: "没有发送。同意把文字发给 \(provider.displayName) 后才能回答。"))
                                  self?.busy[id] = nil
                                  try? self?.context.save()
                              }), for: provider)
-            return
+        } else {
+            send()
         }
+    }
+
+    private func send(_ id: UUID, _ activity: NoteActivity, using configuredClient: Result<(AIClient, label: String), Error>,
+                      work: @escaping (AIClient) async throws -> Void, failed: @escaping (String) -> Void) {
         tasks[id] = Task { [weak self] in
             do {
-                let (client, label) = try AISettings.shared.client()
+                try Task.checkCancellation()
+                let (client, label) = try configuredClient.get()
                 if activity == .answer { self?.annotation(id)?.replyModel = label }
                 try await work(client)
             } catch {
@@ -203,32 +227,29 @@ extension ReaderModel {
         tasks[id]?.cancel()
         tasks[id] = nil
         busy[id] = nil
-        held.removeAll { $0.note == id }
-        if held.isEmpty { askingConsent = nil }
+        held.removeAll { $0.request.note == id }
     }
 
     // MARK: Consent
 
     /// Keeps a request until the reader answers. A newer request on the same note replaces the older one.
     func hold(_ request: HeldRequest, for provider: AIProviderKind) {
-        held.removeAll { $0.note == request.note }
-        held.append(request)
-        askingConsent = provider
+        held.removeAll { $0.request.note == request.note }
+        held.append((provider, request))
     }
 
-    /// The reader's answer: agreeing sends everything held and isn't asked again for this service.
-    func answerConsent(_ agree: Bool) {
-        guard let provider = askingConsent else { return }
-        askingConsent = nil
-        let waiting = held
-        held = []
-        if agree { AISettings.shared.setConsent(true, for: provider) }
+    /// Only release requests addressed to the service named by the alert the reader answered.
+    func answerConsent(_ agree: Bool, for provider: AIProviderKind) {
+        guard askingConsent == provider else { return }
+        let waiting = held.filter { $0.provider == provider }.map(\.request)
+        held.removeAll { $0.provider == provider }
+        if agree { aiSettings.setConsent(true, for: provider) }
         for request in waiting { agree ? request.send() : request.decline() }
     }
 
     private func passageContext(_ anchor: GinkgoCore.Anchor) -> PassageContext {
         PassageContext(bookTitle: book.title, passage: anchor.quote, surrounding: surroundingText(of: anchor),
-                       readerLanguage: AISettings.shared.readerLanguage)
+                       readerLanguage: aiSettings.readerLanguage)
     }
 }
 

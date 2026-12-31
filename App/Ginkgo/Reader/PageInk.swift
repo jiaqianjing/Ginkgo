@@ -15,6 +15,14 @@ final class PageInk: NSObject, PDFPageOverlayViewProvider, PKCanvasViewDelegate 
     private var processed: [Int: Int] = [:]
     private var pending: [Int: DispatchWorkItem] = [:]
     private var applyingChange = false
+    private var pagesInUse: Set<Int> = []
+    private var lastToolEnd: TimeInterval = 0
+    var isUsingTool: Bool { !pagesInUse.isEmpty }
+
+    /// Touch timestamps and system uptime share a clock. A palm already down as the pen lifts cannot undo.
+    func allowsFingerUndo(startedAt timestamp: TimeInterval) -> Bool {
+        !isUsingTool && timestamp >= lastToolEnd
+    }
     /// Each page's drawing as of the last interpretation: the "before" for undo.
     private var settled: [Int: PKDrawing] = [:]
 
@@ -27,11 +35,10 @@ final class PageInk: NSObject, PDFPageOverlayViewProvider, PKCanvasViewDelegate 
     /// Strokes still waiting for their pause are read now, so a new tool (the eraser above all) starts from settled
     /// ink: otherwise the last word and what the eraser did to it would land as one undo step, uninterpreted.
     func flushPending() {
-        for (index, work) in pending where !work.isCancelled {
-            work.cancel()
+        for index in Array(pending.keys) where !pagesInUse.contains(index) {
+            pending.removeValue(forKey: index)?.cancel()
             if let canvas = canvases[index] { interpret(canvas, page: index) }
         }
-        pending.removeAll()
     }
 
     // MARK: Overlay provider
@@ -56,10 +63,20 @@ final class PageInk: NSObject, PDFPageOverlayViewProvider, PKCanvasViewDelegate 
     }
 
     func pdfView(_ pdfView: PDFView, willEndDisplayingOverlayView overlayView: UIView, for page: PDFPage) {
-        guard let canvas = overlayView as? PKCanvasView else { return }
-        model?.saveInk(canvas.drawing, page: canvas.tag)
-        canvases[canvas.tag] = nil
-        settled[canvas.tag] = nil
+        guard let canvas = overlayView as? PKCanvasView, canvases[canvas.tag] === canvas else { return }
+        let index = canvas.tag
+        if let work = pending.removeValue(forKey: index) {
+            work.cancel()
+            if !pagesInUse.contains(index) { interpret(canvas, page: index) }
+        }
+        canvas.delegate = nil
+        if pagesInUse.remove(index) != nil { lastToolEnd = ProcessInfo.processInfo.systemUptime }
+        model?.saveInk(canvas.drawing, page: index)
+        canvases[index] = nil
+        settled[index] = nil
+        processed[index] = nil
+        erased.remove(index)
+        tracked.remove(ObjectIdentifier(canvas))
     }
 
     private func configure(_ canvas: PKCanvasView) {
@@ -111,18 +128,34 @@ final class PageInk: NSObject, PDFPageOverlayViewProvider, PKCanvasViewDelegate 
 
     // MARK: Interpreting strokes
 
+    func canvasViewDidBeginUsingTool(_ canvas: PKCanvasView) {
+        guard canvases[canvas.tag] === canvas else { return }
+        pagesInUse.insert(canvas.tag)
+        pending[canvas.tag]?.cancel()
+    }
+
+    func canvasViewDidEndUsingTool(_ canvas: PKCanvasView) {
+        guard canvases[canvas.tag] === canvas else { return }
+        pagesInUse.remove(canvas.tag)
+        lastToolEnd = ProcessInfo.processInfo.systemUptime
+        // A final pressure update may arrive after lift, or a cancelled stroke may produce no further update.
+        if pending[canvas.tag] != nil { canvasViewDrawingDidChange(canvas) }
+    }
+
     func canvasViewDrawingDidChange(_ canvas: PKCanvasView) {
-        guard !applyingChange else { return }
+        guard !applyingChange, canvases[canvas.tag] === canvas else { return }
         let index = canvas.tag
         pending[index]?.cancel()
         let work = DispatchWorkItem { [weak self, weak canvas] in
-            guard let self, let canvas else { return }
+            guard let self, let canvas, self.canvases[index] === canvas, !self.pagesInUse.contains(index) else { return }
+            self.pending[index] = nil
             self.interpret(canvas, page: index)
         }
         pending[index] = work
         // The pixel eraser cuts strokes into pieces; those are ink as it was, not new strokes to interpret.
-        if model?.tool == .eraser {
-            erased.insert(index)
+        if model?.tool == .eraser { erased.insert(index) }
+        guard !pagesInUse.contains(index) else { return }
+        if erased.contains(index) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
             return
         }
@@ -164,6 +197,7 @@ final class PageInk: NSObject, PDFPageOverlayViewProvider, PKCanvasViewDelegate 
         }
 
         var keep: [PKStroke] = Array(strokes[..<start])
+        var straightenedMarker = false
         var penStrokes: [PKStroke] = []
         var tappedMark: UUID?
         for stroke in fresh {
@@ -175,7 +209,12 @@ final class PageInk: NSObject, PDFPageOverlayViewProvider, PKCanvasViewDelegate 
             }
             switch PenTool(inkType: stroke.ink.inkType) {
             case .highlighter? where model.highlighterFreehand:
-                keep.append(Self.straightenedIfHeld(stroke))
+                if let straightened = Self.straightenedIfHeld(stroke) {
+                    keep.append(straightened)
+                    straightenedMarker = true
+                } else {
+                    keep.append(stroke)
+                }
             case .highlighter?:
                 if let span = StrokeSnapping.highlight(points: points(stroke), textLines: lines), let sel = selection(span) {
                     model.highlight(sel, color: model.markColor)
@@ -221,9 +260,12 @@ final class PageInk: NSObject, PDFPageOverlayViewProvider, PKCanvasViewDelegate 
                 keep.append(contentsOf: marginStrokes)
             }
         }
-        applyingChange = true
-        canvas.drawing = PKDrawing(strokes: keep)
-        applyingChange = false
+        // Replacing the live drawing interrupts PencilKit's ink rendering, even when the strokes match.
+        if keep.count != strokes.count || straightenedMarker {
+            applyingChange = true
+            canvas.drawing = PKDrawing(strokes: keep)
+            applyingChange = false
+        }
         if let tappedMark { model.tapMark(tappedMark) }
         processed[index] = keep.count
         settled[index] = canvas.drawing
@@ -251,13 +293,13 @@ final class PageInk: NSObject, PDFPageOverlayViewProvider, PKCanvasViewDelegate 
 
     /// Freehand marker: holding the tip still at the end of a stroke (about half a second) straightens it, as in
     /// note apps. The straight stroke keeps the original ink and width.
-    static func straightenedIfHeld(_ stroke: PKStroke) -> PKStroke {
+    private static func straightenedIfHeld(_ stroke: PKStroke) -> PKStroke? {
         let points = Array(stroke.path)
         guard let first = points.first, let last = points.last, points.count > 4,
-              last.timeOffset - first.timeOffset > 0.6 else { return stroke }
+              last.timeOffset - first.timeOffset > 0.6 else { return nil }
         let tail = points.filter { last.timeOffset - $0.timeOffset <= 0.45 }
         let still = tail.allSatisfy { hypot($0.location.x - last.location.x, $0.location.y - last.location.y) < 3 }
-        guard still, tail.count >= 3, hypot(last.location.x - first.location.x, last.location.y - first.location.y) > 12 else { return stroke }
+        guard still, tail.count >= 3, hypot(last.location.x - first.location.x, last.location.y - first.location.y) > 12 else { return nil }
         let ends = [first, last].enumerated().map { i, p in
             PKStrokePoint(location: p.location, timeOffset: Double(i) * 0.1, size: first.size, opacity: first.opacity,
                           force: first.force, azimuth: first.azimuth, altitude: first.altitude)
@@ -278,9 +320,10 @@ final class PageInk: NSObject, PDFPageOverlayViewProvider, PKCanvasViewDelegate 
     /// Shows a drawing on a page's canvas, if it is on screen, without saving it.
     func showOnCanvas(_ drawing: PKDrawing, page index: Int) {
         guard let canvas = canvases[index] else { return }
-        pending[index]?.cancel()
+        pending.removeValue(forKey: index)?.cancel()
         applyingChange = true
-        canvas.drawing = drawing
+        // A live PencilKit snapshot can retain erased rendering state. Reload its ink when restoring history.
+        canvas.drawing = (try? PKDrawing(data: drawing.dataRepresentation())) ?? drawing
         applyingChange = false
         processed[index] = drawing.strokes.count
         settled[index] = drawing
@@ -288,14 +331,7 @@ final class PageInk: NSObject, PDFPageOverlayViewProvider, PKCanvasViewDelegate 
 
     /// Sets a page's ink from undo or redo, whether or not its canvas is on screen.
     func setDrawing(_ drawing: PKDrawing, page index: Int) {
-        if let canvas = canvases[index] {
-            pending[index]?.cancel()
-            applyingChange = true
-            canvas.drawing = drawing
-            applyingChange = false
-            processed[index] = drawing.strokes.count
-            settled[index] = drawing
-        }
+        showOnCanvas(drawing, page: index)
         model?.saveInk(drawing, page: index)
     }
 }
@@ -433,10 +469,21 @@ struct MarginInkCanvas: UIViewRepresentable {
         var model: ReaderModel?
         var pageWidth: CGFloat = 0
         private var pending: DispatchWorkItem?
+        private var usingTool = false
+
+        func canvasViewDidBeginUsingTool(_ canvas: PKCanvasView) {
+            usingTool = true
+            pending?.cancel()
+        }
+
+        func canvasViewDidEndUsingTool(_ canvas: PKCanvasView) {
+            usingTool = false
+            canvasViewDrawingDidChange(canvas)
+        }
 
         func canvasViewDrawingDidChange(_ canvas: PKCanvasView) {
             pending?.cancel()
-            guard !canvas.drawing.strokes.isEmpty else { return }
+            guard !usingTool, !canvas.drawing.strokes.isEmpty else { return }
             let work = DispatchWorkItem { [weak self, weak canvas] in
                 guard let self, let canvas else { return }
                 self.finish(canvas)
@@ -448,8 +495,8 @@ struct MarginInkCanvas: UIViewRepresentable {
         private func finish(_ canvas: PKCanvasView) {
             guard let model, let pdfView = model.pdfView else { return }
             let drawing = canvas.drawing
-            canvas.drawing = PKDrawing()
             guard let line = textLine(near: drawing.bounds.minY + min(drawing.bounds.height, 30) / 2, in: pdfView) else { return }
+            canvas.drawing = PKDrawing()
             let local = drawing.transformed(using: CGAffineTransform(translationX: -drawing.bounds.minX, y: -drawing.bounds.minY))
             Task { @MainActor in
                 let text = await HandwritingReader.read(drawing)

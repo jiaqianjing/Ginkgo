@@ -45,9 +45,12 @@ struct PDFKitView: UIViewRepresentable {
         view.addGestureRecognizer(mark)
         c.markGesture = mark
 
-        let twoFinger = UITapGestureRecognizer(target: c, action: #selector(Coordinator.twoFingerTapped(_:)))
+        let twoFinger = UndoTap(target: c, action: #selector(Coordinator.twoFingerTapped(_:)))
         twoFinger.numberOfTouchesRequired = 2
-        twoFinger.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        twoFinger.allowedTouchTypes = [UITouch.TouchType.direct, .pencil].map { NSNumber(value: $0.rawValue) }
+        twoFinger.requiresExclusiveTouchType = false
+        twoFinger.cancelsTouchesInView = false
+        twoFinger.delaysTouchesEnded = false
         twoFinger.delegate = c
         view.addGestureRecognizer(twoFinger)
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange, .NSUndoManagerDidCloseUndoGroup] {
@@ -133,9 +136,9 @@ struct PDFKitView: UIViewRepresentable {
         @objc func undoChanged() { model.refreshUndoState() }
 
         /// Two-finger tap undoes while a Pencil tool is in hand (a common note-app gesture; can be turned off).
-        @objc func twoFingerTapped(_ gesture: UITapGestureRecognizer) {
-            let enabled = UserDefaults.standard.object(forKey: "gesture.twoFingerUndo") as? Bool ?? true
-            guard enabled, model.tool != nil, model.canUndo else { return }
+        @objc func twoFingerTapped(_ gesture: UndoTap) {
+            guard UserDefaults.standard.bool(forKey: "gesture.twoFingerUndo"), model.tool != nil,
+                  let start = gesture.firstContact, model.fingersDraw || model.pageInk.allowsFingerUndo(startedAt: start) else { return }
             withAnimation(.smooth(duration: 0.2)) { model.undo() }
         }
 
@@ -195,6 +198,10 @@ struct PDFKitView: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if g is UndoTap {
+                return UserDefaults.standard.bool(forKey: "gesture.twoFingerUndo") && model.tool != nil
+            }
+            if touch.type == .direct, model.pageInk.isUsingTool, g is UITapGestureRecognizer || g === edgeGesture { return false }
             if g is UITapGestureRecognizer, inkCanvasTakes(touch) {
                 return false  // the page canvas has it; a tap on a mark comes back from `PageInk.interpret`
             }
@@ -298,6 +305,25 @@ struct PDFKitView: UIViewRepresentable {
             default: model.hoverPoint = nil
             }
         }
+    }
+}
+
+/// A two-finger tap must contain fingers alone, even when fingers and Pencil can both draw.
+final class UndoTap: UITapGestureRecognizer {
+    private(set) var firstContact: TimeInterval?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if touches.contains(where: { $0.type == .pencil }) {
+            state = .failed
+            return
+        }
+        if firstContact == nil { firstContact = touches.map(\.timestamp).min() }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func reset() {
+        super.reset()
+        firstContact = nil
     }
 }
 
@@ -429,4 +455,3 @@ extension UIResponder {
 
     @objc private func captureFirstResponder() { UIResponder.found = self }
 }
-

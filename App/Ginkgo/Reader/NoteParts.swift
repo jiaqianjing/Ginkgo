@@ -84,19 +84,20 @@ struct KeyItemsView: View {
     let items: [KeyItem]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.compact) {
+        VStack(alignment: .leading, spacing: Theme.Space.regular) {
             NoteParts.heading(String(localized: "重点表达"))
+                .accessibilityAddTraits(.isHeader)
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: Theme.Space.compact) {
-                        Text(item.text).font(Theme.questionFont).foregroundStyle(Theme.ink)
-                        if let phonetic = item.phonetic, !phonetic.isEmpty {
-                            Text(phonetic).font(Theme.captionFont).foregroundStyle(Theme.secondaryInk)
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                    let expression = Text(item.text).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.compact) {
+                            expression
+                            details(for: item)
                         }
-                        if let kind = item.kindLabel {
-                            Text(kind).font(Theme.captionFont).foregroundStyle(Theme.secondaryInk)
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(Capsule().fill(Theme.margin))
+                        VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                            expression
+                            details(for: item)
                         }
                     }
                     if let meaning = item.meaning, !meaning.isEmpty {
@@ -109,7 +110,18 @@ struct KeyItemsView: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, Theme.Space.medium)
+        .padding(.vertical, Theme.Space.regular)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Card.studyPaper, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
         .textSelection(.enabled)
+    }
+
+    @ViewBuilder private func details(for item: KeyItem) -> some View {
+        let details = [item.phonetic, item.kindLabel].compactMap { $0 }.filter { !$0.isEmpty }
+        if !details.isEmpty {
+            Text(details.joined(separator: " · ")).font(Theme.captionFont).foregroundStyle(Theme.secondaryInk)
+        }
     }
 }
 
