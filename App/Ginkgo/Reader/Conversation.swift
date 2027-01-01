@@ -83,7 +83,7 @@ struct ConversationPanel: View {
                     let prev = model.neighborNote(from: record.id, offset: -1)
                     let next = model.neighborNote(from: record.id, offset: 1)
                     Button {
-                        if let prev { withAnimation(.smooth(duration: 0.25)) { model.reveal(prev.id) } }
+                        if let prev { withAnimation(.smooth(duration: 0.25)) { model.reveal(prev.id, recordOrigin: false) } }
                     } label: {
                         Image(systemName: "chevron.up").font(Theme.footnoteFont.weight(.semibold))
                             .frame(width: 32, height: Theme.panelControlSize)
@@ -95,7 +95,7 @@ struct ConversationPanel: View {
                     .accessibilityLabel("上一条批注")
 
                     Button {
-                        if let next { withAnimation(.smooth(duration: 0.25)) { model.reveal(next.id) } }
+                        if let next { withAnimation(.smooth(duration: 0.25)) { model.reveal(next.id, recordOrigin: false) } }
                     } label: {
                         Image(systemName: "chevron.down").font(Theme.footnoteFont.weight(.semibold))
                             .frame(width: 32, height: Theme.panelControlSize)

@@ -387,11 +387,12 @@ final class ReaderModel {
         reload()
     }
 
-    /// Scrolls to an annotation, closes the notes modal if open, and opens its note.
-    func reveal(_ id: UUID) {
+    /// Scrolls to an annotation, closes the notes modal if open, and opens its note. Stepping from note to note
+    /// passes `recordOrigin: false`, so it keeps the page the reader first jumped from.
+    func reveal(_ id: UUID, recordOrigin: Bool = true) {
         showNotes = false
         guard case .pdf(let a)? = annotation(id)?.anchor else { return }
-        recordJumpOriginIfNeeded(goingTo: a.pageIndex)
+        if recordOrigin { recordJumpOriginIfNeeded(goingTo: a.pageIndex) }
         focused = id
         if annotation(id)?.hasNote == true {
             if expanded != nil {
@@ -421,7 +422,8 @@ final class ReaderModel {
         if abs(destination - current) >= 1 { jumpOriginPage = current }
     }
 
-    /// Jumps to a zero-based page index, recording the previous page when leaping across the book.
+    /// Jumps to a zero-based page index, recording the page left behind. Stepping one page at a time passes
+    /// `recordOrigin: false`, so it keeps the page the reader first jumped from.
     func goToPage(_ index: Int, recordOrigin: Bool = true) {
         let clamped = min(max(index, 0), max(document.pageCount - 1, 0))
         if recordOrigin { recordJumpOriginIfNeeded(goingTo: clamped) }

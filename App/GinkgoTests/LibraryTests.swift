@@ -806,6 +806,27 @@ private final class WritingTestPDFView: PDFView {
         #expect(!firstNote.matchesSearch("不存在的词"))
     }
 
+    @Test func steppingAfterAJumpKeepsThePageToReturnTo() throws {
+        let doc = PDFDocument()
+        for i in 0..<30 { doc.insert(PDFPage(), at: i) }
+        let book = Book(title: "Jumps", fileName: "jumps.pdf", pageCount: 30, coverData: nil)
+        context.insert(book)
+        let model = ReaderModel(book: book, document: doc, context: context)
+        let note = AnnotationRecord(kind: .highlight, anchor: .pdf(PDFAnchor(pageIndex: 25, rects: [], quote: "")))
+        note.book = book
+        context.insert(note)
+        model.reload()
+
+        model.goToPage(4)
+        model.goToPage(20)
+        #expect(model.jumpOriginPage == 4)
+        model.goToPage(21, recordOrigin: false)
+        model.reveal(note.id, recordOrigin: false)
+        #expect(model.jumpOriginPage == 4)
+        model.returnToOriginPage()
+        #expect(model.currentPageIndex == 4)
+    }
+
     @Test func outlineExtractionReadsNestedChaptersAndTracksActiveSection() throws {
         let doc = try #require(PDFDocument(url: SamplePDF.writeFile()))
         let root = PDFOutline()
