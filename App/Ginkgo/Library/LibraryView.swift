@@ -165,7 +165,7 @@ private struct BookCover: View {
             VStack(alignment: .leading, spacing: Theme.Space.small) {
                 Text(book.title)
                     .font(Theme.titleFont)
-                    .lineLimit(nil)
+                    .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 ProgressView(value: book.lastOpenedAt == nil ? 0 : Double(book.lastPageIndex + 1), total: Double(max(book.pageCount, 1)))

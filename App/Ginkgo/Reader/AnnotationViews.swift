@@ -250,7 +250,7 @@ struct NoteCard: View {
     /// A word card names the sentence it was looked up in; a tap opens that sentence's card.
     @ViewBuilder private var parentLink: some View {
         if let parent = model.parentNote(of: record.id), let quote = parent.anchor?.quote {
-            Button { withAnimation(.smooth(duration: 0.25)) { model.reveal(parent.id) } } label: {
+            Button { withAnimation(.smooth(duration: 0.25)) { model.reveal(parent.id, recordOrigin: false) } } label: {
                 Label("在「\(NoteParts.excerpt(quote))」这句里", systemImage: "arrow.up.left")
                     .font(Theme.captionFont)
                     .foregroundStyle(Theme.secondaryInk)
@@ -270,7 +270,7 @@ struct NoteCard: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: Theme.Space.compact) {
                         ForEach(children, id: \.id) { child in
-                            Button { withAnimation(.smooth(duration: 0.25)) { model.reveal(child.id) } } label: {
+                            Button { withAnimation(.smooth(duration: 0.25)) { model.reveal(child.id, recordOrigin: false) } } label: {
                                 Text(NoteParts.excerpt(child.anchor?.quote ?? ""))
                                     .font(Theme.captionFont)
                                     .foregroundStyle(child.color.ink)
@@ -305,6 +305,13 @@ struct NoteCard: View {
             .accessibilityLabel("\(record.taskLabel)，换颜色，现在是\(record.color.name)色")
             Spacer(minLength: 0)
             if working { ThinkingDots(color: record.color.ink) }
+            if model.focused == record.id {
+                ViewThatFits(in: .horizontal) {
+                    quickColors
+                    EmptyView()
+                }
+                .transition(.opacity)
+            }
             Menu { noteActions } label: {
                 Image(systemName: "ellipsis")
                     .font(Theme.labelFont)
@@ -315,6 +322,30 @@ struct NoteCard: View {
             .padding(-Theme.Space.compact)
             .accessibilityLabel("更多操作")
         }
+    }
+
+    /// On the card in focus: the colours, one tap each. Deleting stays in ⋯, away from a stray tap.
+    private var quickColors: some View {
+        HStack(spacing: 0) {
+            ForEach(HighlightColor.allCases, id: \.self) { color in
+                let selected = record.color == color
+                Button { withAnimation(.smooth(duration: 0.2)) { model.recolor(record.id, color) } } label: {
+                    Circle().fill(color.fill)
+                        .overlay {
+                            Circle().strokeBorder(color.ink.opacity(selected ? Theme.Swatch.selectedOpacity : Theme.Swatch.idleOpacity),
+                                                  lineWidth: selected ? Theme.Swatch.selectedBorder : Theme.Swatch.idleBorder)
+                        }
+                        .frame(width: Theme.Card.swatch, height: Theme.Card.swatch)
+                        .frame(width: Theme.Card.swatchHit, height: Theme.Card.dotHit)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("\(color.name)色")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .padding(.vertical, -(Theme.Card.dotHit - 16) / 2)
     }
 
     @ViewBuilder private var colorChoices: some View {
@@ -665,12 +696,17 @@ struct FoldedNotesLayer: View {
                         withAnimation(.smooth(duration: 0.25)) { model.toggle(record.id) }
                     }
                     .offset(x: page.maxX - Theme.Tab.width - Theme.Tab.edgeInset, y: tabY)
-                    if model.isOpen(record.id), model.expanded != record.id, let top = tops[record.id] {
-                        NoteCard(model: model, record: record, width: layout.floatingCardWidth, floating: true, compact: true)
-                            .onGeometryChange(for: CGFloat.self, of: \.size.height) { model.cardHeights[record.id] = $0 }
-                            .offset(x: cardX(page), y: top)
-                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
-                    }
+                }
+            }
+            // Cards come after every tab: with desk room beside the page a card reaches over the tab column, and a
+            // later note's tab would otherwise sit on its text and take its taps.
+            ForEach(model.notes, id: \.id) { record in
+                if model.isOpen(record.id), model.expanded != record.id, let top = tops[record.id],
+                   let g = model.geometry[record.id], let page = pageFrame(for: g) {
+                    NoteCard(model: model, record: record, width: layout.floatingCardWidth, floating: true, compact: true)
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { model.cardHeights[record.id] = $0 }
+                        .offset(x: cardX(page), y: top)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
             }
         }

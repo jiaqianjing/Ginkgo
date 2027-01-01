@@ -75,7 +75,7 @@ struct PageNavigator: View {
                     .foregroundStyle(Theme.ink)
                 Spacer()
                 Button {
-                    model.goToPage(pageIndex - 1)
+                    model.goToPage(pageIndex - 1, recordOrigin: false)
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(Theme.footnoteFont.weight(.semibold))
@@ -88,7 +88,7 @@ struct PageNavigator: View {
                 .accessibilityLabel("上一页")
 
                 Button {
-                    model.goToPage(pageIndex + 1)
+                    model.goToPage(pageIndex + 1, recordOrigin: false)
                 } label: {
                     Image(systemName: "chevron.right")
                         .font(Theme.footnoteFont.weight(.semibold))
