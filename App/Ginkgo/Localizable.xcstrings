@@ -36,6 +36,9 @@
         }
       }
     },
+    "%@  %@": {
+      "shouldTranslate": false
+    },
     "%@ 的隐私政策": {
       "localizations": {
         "en": {
@@ -464,6 +467,38 @@
         }
       }
     },
+    "《%@》会从书库里删除，不能恢复。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” will be deleted from your library. This can't be undone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "《%@》会从书库里删除，不能恢复。"
+          }
+        }
+      }
+    },
+    "《%@》和其中的%@会一起删除，不能恢复。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” will be deleted along with its %2$@. This can't be undone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "《%@》和其中的%@会一起删除，不能恢复。"
+          }
+        }
+      }
+    },
     "「%@」不是可以打开的 PDF。": {
       "localizations": {
         "en": {
@@ -672,6 +707,22 @@
         }
       }
     },
+    "你其他设备上的这本书也会删除。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It will also be removed from your other devices."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你其他设备上的这本书也会删除。"
+          }
+        }
+      }
+    },
     "使用": {
       "localizations": {
         "en": {
@@ -816,6 +867,22 @@
         }
       }
     },
+    "删除…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除…"
+          }
+        }
+      }
+    },
     "删除划线和批注": {
       "localizations": {
         "en": {
@@ -860,6 +927,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除批注，保留划线"
+          }
+        }
+      }
+    },
+    "删除这本书？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this book?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除这本书？"
           }
         }
       }
@@ -1256,6 +1339,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "填写 %@ 的模型 ID。"
+          }
+        }
+      }
+    },
+    "填写 API key": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add API Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填写 API key"
           }
         }
       }
@@ -2776,6 +2875,22 @@
         }
       }
     },
+    "草稿纸上的内容也会删除。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its scratch sheet goes too."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿纸上的内容也会删除。"
+          }
+        }
+      }
+    },
     "草稿选项": {
       "localizations": {
         "en": {
@@ -2948,6 +3063,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "跟随系统设置"
+          }
+        }
+      }
+    },
+    "还没有填写 API key。填好后会自动继续。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No API key yet. Add one and this continues by itself."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有填写 API key。填好后会自动继续。"
           }
         }
       }

@@ -181,6 +181,8 @@ enum Theme {
         static let floatingY: CGFloat = 6
         /// Answer lines shown in a floating card before it offers to open in full.
         static let compactLines = 7
+        /// Answer lines on a card in review mode until it is tapped.
+        static let digestLines = 2
     }
     /// The tool tray at the top of the reader and the squeeze palette.
     enum Tray {

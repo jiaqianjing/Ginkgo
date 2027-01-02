@@ -120,6 +120,8 @@ struct SettingsView: View {
                 }
             }
             .onAppear(perform: loadDrafts)
+            // A swipe down would drop a key that was typed but not saved yet.
+            .interactiveDismissDisabled(keyDraft != (settings.key(for: settings.provider) ?? ""))
             .onChange(of: settings.provider) { _, _ in loadDrafts(); testState = .idle }
             .task(id: listingKey) { await loadModels() }
             .alert("自定义模型", isPresented: $askingCustom) {

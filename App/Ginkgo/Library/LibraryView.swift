@@ -12,6 +12,7 @@ struct LibraryView: View {
     @State private var dropTargeted = false
     @State private var showSettings = false
     @State private var clearing: Book?
+    @State private var deleting: Book?
     @State private var renaming: Book?
     @State private var renameDraft = ""
 
@@ -65,6 +66,12 @@ struct LibraryView: View {
         } message: {
             Text("将删除《\(clearing?.title ?? "")》的\(Library.AnnotationCount(clearing?.annotations ?? []).summary)。PDF 原文件不受影响。这里清除后不能撤销；想留后路，可以先打开书，在批注列表里清除。")
         }
+        .alert("删除这本书？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { book in
+            Button("删除", role: .destructive) { withAnimation { Library.delete(book, from: context) } }
+            Button("取消", role: .cancel) {}
+        } message: { book in
+            Text(Library.deletionWarning(for: book, synced: BookFiles.shared.cloudDirectory != nil))
+        }
         .task {
             DebugLaunch.seedIfRequested(context: context, open: { path = [$0] })
             #if DEBUG
@@ -90,9 +97,7 @@ struct LibraryView: View {
                         if !Library.AnnotationCount(book.annotations ?? []).isEmpty {
                             Button("清除全部批注…", systemImage: "arrow.counterclockwise") { clearing = book }
                         }
-                        Button("删除", systemImage: "trash", role: .destructive) {
-                            withAnimation { Library.delete(book, from: context) }
-                        }
+                        Button("删除…", systemImage: "trash", role: .destructive) { deleting = book }
                     }
                 }
             }

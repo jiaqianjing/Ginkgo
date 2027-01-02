@@ -81,6 +81,17 @@ enum Library {
         try? context.save()
     }
 
+    /// What deleting a book takes with it, for the confirmation. `synced`: other devices lose it too.
+    static func deletionWarning(for book: Book, synced: Bool) -> String {
+        let count = AnnotationCount(book.annotations ?? [])
+        var lines = [count.isEmpty
+            ? String(localized: "《\(book.title)》会从书库里删除，不能恢复。")
+            : String(localized: "《\(book.title)》和其中的\(count.summary)会一起删除，不能恢复。")]
+        if book.scratchData != nil { lines.append(String(localized: "草稿纸上的内容也会删除。")) }
+        if synced { lines.append(String(localized: "你其他设备上的这本书也会删除。")) }
+        return lines.joined(separator: "\n")
+    }
+
     static func delete(_ book: Book, from context: ModelContext) {
         BookFiles.shared.remove(book.fileName)
         context.delete(book)

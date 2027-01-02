@@ -21,6 +21,20 @@ import UIKit
         #expect(!FileManager.default.fileExists(atPath: book.fileURL.path))
     }
 
+    @Test func deletingABookSaysWhatGoesWithIt() throws {
+        let book = Book(title: "Ginkgo", fileName: "x.pdf", pageCount: 3, coverData: nil)
+        context.insert(book)
+        let plain = Library.deletionWarning(for: book, synced: false)
+        #expect(plain.contains("Ginkgo") && !plain.contains("\n"))
+        let record = AnnotationRecord(kind: .highlight, anchor: .pdf(PDFAnchor(pageIndex: 0, rects: [], quote: "q")))
+        record.book = book
+        context.insert(record)
+        book.scratchData = Data([1])
+        let full = Library.deletionWarning(for: book, synced: true)
+        #expect(full.contains(Library.AnnotationCount([record]).summary))
+        #expect(full.split(separator: "\n").count == 3)
+    }
+
     @Test func rejectsFilesThatAreNotPDFs() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: "notes.pdf")
         try Data("not a pdf".utf8).write(to: url)
@@ -384,6 +398,49 @@ import UIKit
         }
     }
 
+    @Test func aRequestWithoutAKeyGoesOutOnceTheKeyIsFilledIn() async throws {
+        try await withReader(makeClient: { _, key, _ in EchoTranslationClient(model: key) }) { model, settings, selection in
+            settings.setKey("", for: .openAI)
+            model.run(.ask("Why hedge?"), on: selection)
+            let note = try #require(model.notes.first)
+            await model.tasks[note.id]?.value
+            #expect(note.replyState == .failed && model.needsKey)
+
+            // Closing Settings without a key asks nothing.
+            model.fixKey(for: note.id)
+            model.settingsClosed()
+            #expect(model.tasks[note.id] == nil && note.replyState == .failed)
+
+            settings.setKey("new-key", for: .openAI)
+            model.peeked = []
+            model.settingsClosed()
+            let request = try #require(model.tasks[note.id])
+            await request.value
+            #expect(note.replyState == .done && note.question == "Why hedge?")
+            #expect(note.replyText?.hasPrefix("new-key\n") == true)
+            #expect(model.peeked.isEmpty)  // a card the reader had closed stays closed
+
+            // Answered: another visit to Settings asks nothing more.
+            settings.setKey("other-key", for: .openAI)
+            model.settingsClosed()
+            #expect(model.tasks[note.id] == nil)
+        }
+    }
+
+    @Test func anUndoneRequestIsNotSentWhenTheKeyArrives() async throws {
+        try await withReader(makeClient: { _, _, model in EchoTranslationClient(model: model) }) { model, settings, selection in
+            settings.setKey("", for: .openAI)
+            let mark = try #require(model.highlight(selection, color: .yellow))
+            model.run(.translate, on: mark.id)
+            await model.tasks[mark.id]?.value
+            #expect(model.blocked[mark.id] != nil)
+            model.removeNote(mark.id)
+            settings.setKey("new-key", for: .openAI)
+            model.settingsClosed()
+            #expect(model.tasks[mark.id] == nil && !mark.hasNote)
+        }
+    }
+
     @Test func unsuccessfulRetranslationKeepsTheLastAnswerAndNewEdits() async throws {
         try await withReader(makeClient: { _, _, _ in FailingTranslationClient() }) { model, settings, selection in
             let note = try #require(model.highlight(selection, color: .yellow))
@@ -497,6 +554,27 @@ struct MarkSegmentTests {
         model.peeked.insert(a)
         model.peeked.insert(b)
         #expect(model.peeked == [b])
+    }
+
+    @Test func floatingReviewCardsOpenOneAtATimeBeforeTheyFold() throws {
+        let context = ModelContext(try Persistence.memoryContainer())
+        let book = try Library.importPDF(at: SamplePDF.writeFile(), into: context)
+        defer { Library.delete(book, from: context) }
+        let doc = try #require(PDFDocument(url: book.fileURL))
+        let model = ReaderModel(book: book, document: doc, context: context)
+        let a = UUID(), b = UUID()
+        model.mode = .review
+        #expect(!model.isDigest(a))  // the margin column has room for whole cards
+        model.cardsFloat = true
+        #expect(model.isDigest(a) && model.isDigest(b))
+        model.toggle(a)
+        #expect(!model.isDigest(a) && model.isOpen(a) && model.isDigest(b))
+        model.toggle(b)
+        #expect(model.isDigest(a) && !model.isDigest(b))
+        model.toggle(b)
+        #expect(!model.isOpen(b) && model.isOpen(a))
+        model.fold(a)  // from the card's menu, without opening it first
+        #expect(!model.isOpen(a))
     }
 }
 

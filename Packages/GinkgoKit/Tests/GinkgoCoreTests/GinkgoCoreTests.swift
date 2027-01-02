@@ -41,6 +41,28 @@ import Testing
         #expect(tops["early"] == 10)
         #expect(tops["late"] == 100)
     }
+
+    private func overlaps(_ items: [MarginLayout.Item<String>], _ tops: [String: CGFloat]) -> Bool {
+        let spans = items.compactMap { i in tops[i.id].map { ($0, $0 + i.height) } }.sorted { $0.0 < $1.0 }
+        return zip(spans, spans.dropFirst()).contains { $0.1 > $1.0 }
+    }
+
+    @Test func fittedItemsStayInRangeWithoutOverlapping() {
+        let items = [MarginLayout.Item(id: "a", anchorY: -40, height: 100), .init(id: "b", anchorY: 420, height: 100),
+                     .init(id: "c", anchorY: 430, height: 100)]
+        let tops = MarginLayout.fit(items, in: 50...500)
+        #expect(tops == ["a": 50, "b": 290, "c": 400])
+        #expect(!overlaps(items, tops))
+    }
+
+    @Test func itemsWithoutRoomAreLeftOutButNotTheOneToKeep() {
+        let items = (0..<5).map { MarginLayout.Item(id: "\($0)", anchorY: CGFloat($0) * 10, height: 100) }
+        let tops = MarginLayout.fit(items, in: 0...330, keeping: "4")
+        #expect(Set(tops.keys) == ["0", "1", "4"])
+        #expect(!overlaps(items, tops))
+        // A lone card taller than the screen still shows, from the top.
+        #expect(MarginLayout.fit([.init(id: "tall", anchorY: 80, height: 900)], in: 50...500) == ["tall": 50])
+    }
 }
 
 @Suite struct StrokeClassifierTests {
