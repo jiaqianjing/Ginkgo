@@ -76,6 +76,10 @@ final class ReaderModel {
     private(set) var geometry: [UUID: NoteGeometry] = [:]
     private(set) var pageFrames: [CGRect] = []
     var cardHeights: [UUID: CGFloat] = [:]
+    /// Heights of the same cards cut down to a digest (review mode without a margin column).
+    var digestHeights: [UUID: CGFloat] = [:]
+    /// Cards float on the page instead of standing in the margin column. Set by the view from its layout.
+    @ObservationIgnored var cardsFloat = false
 
     private(set) var selection: PDFSelection?
     private(set) var selectionRect: CGRect?
@@ -104,6 +108,8 @@ final class ReaderModel {
     @ObservationIgnored var lastOpened: UUID?
     var asking: AskTarget?
     var showSettings = false
+    /// Requests that failed over the API key, asked again once Settings closes with a different one.
+    @ObservationIgnored var blocked: [UUID: BlockedRequest] = [:]
     /// Transient line at the bottom of the page (see `show(notice:)`).
     var notice: String?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
@@ -291,12 +297,30 @@ final class ReaderModel {
             openConversation(id)
             return
         }
+        // A digest opens up first; only the card shown in full folds away.
+        if isDigest(id) {
+            focused = id
+            return
+        }
         switch mode {
         case .review: if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
         case .reading: if peeked.contains(id) { peeked.remove(id) } else { peeked.insert(id) }
         }
         if !isOpen(id), expanded == id { expanded = nil }
         focused = isOpen(id) ? id : nil
+    }
+
+    /// In review, cards floating on the page are cut down to a few lines, except the one in focus, so a page's notes
+    /// can be read together without covering each other.
+    func isDigest(_ id: UUID) -> Bool { mode == .review && cardsFloat && isOpen(id) && focused != id }
+
+    /// Folds a card down to its tab.
+    func fold(_ id: UUID) {
+        switch mode {
+        case .review: collapsed.insert(id)
+        case .reading: peeked.remove(id)
+        }
+        if focused == id { focused = nil }
     }
 
     /// Opens a note in full: its conversation in the side column.

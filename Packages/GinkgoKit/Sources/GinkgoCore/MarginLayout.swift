@@ -27,4 +27,25 @@ public enum MarginLayout {
         }
         return tops
     }
+
+    /// Like `stack`, but inside `range` and never overlapping. When the items cannot all fit, the last ones are left
+    /// out of the result (never `keeping`, nor the only one left), for the caller to show some other way.
+    public static func fit<ID>(_ items: [Item<ID>], in range: ClosedRange<CGFloat>, gap: CGFloat = 10,
+                               keeping kept: ID? = nil) -> [ID: CGFloat] {
+        var shown = items.sorted { $0.anchorY < $1.anchorY }
+        func total() -> CGFloat { shown.reduce(-gap) { $0 + $1.height + gap } }
+        while shown.count > 1, total() > range.upperBound - range.lowerBound,
+              let index = shown.lastIndex(where: { $0.id != kept }) {
+            shown.remove(at: index)
+        }
+        var tops = stack(shown.map { Item(id: $0.id, anchorY: max($0.anchorY, range.lowerBound), height: $0.height) }, gap: gap)
+        // Push up from the bottom edge. The total fits, so this never runs past the top.
+        var limit = range.upperBound
+        for item in shown.reversed() {
+            let top = max(range.lowerBound, min(tops[item.id] ?? item.anchorY, limit - item.height))
+            tops[item.id] = top
+            limit = top - gap
+        }
+        return tops
+    }
 }

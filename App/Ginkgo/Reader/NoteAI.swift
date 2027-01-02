@@ -186,10 +186,11 @@ extension ReaderModel {
         cancelTask(id)
         busy[id] = activity
         // An outstanding consent prompt belongs to the same model and service the reader chose at the tap.
-        let provider = aiSettings.provider
+        let provider = aiSettings.provider, revision = aiSettings.keyRevision
         let configuredClient = Result { try aiSettings.client() }
         let send: () -> Void = { [weak self] in
-            self?.send(id, activity, using: configuredClient, work: work, failed: failed)
+            self?.send(id, BlockedRequest(activity: activity, provider: provider, keyRevision: revision),
+                       using: configuredClient, work: work, failed: failed)
         }
         if case .success = configuredClient, !aiSettings.hasConsent(for: provider) {
             hold(HeldRequest(note: id, send: send,
@@ -203,17 +204,18 @@ extension ReaderModel {
         }
     }
 
-    private func send(_ id: UUID, _ activity: NoteActivity, using configuredClient: Result<(AIClient, label: String), Error>,
+    private func send(_ id: UUID, _ asked: BlockedRequest, using configuredClient: Result<(AIClient, label: String), Error>,
                       work: @escaping (AIClient) async throws -> Void, failed: @escaping (String) -> Void) {
         tasks[id] = Task { [weak self] in
             do {
                 try Task.checkCancellation()
                 let (client, label) = try configuredClient.get()
-                if activity == .answer { self?.annotation(id)?.replyModel = label }
+                if asked.activity == .answer { self?.annotation(id)?.replyModel = label }
                 try await work(client)
             } catch {
                 guard !Task.isCancelled else { return }
                 failed(error.localizedDescription)
+                if (error as? AIError)?.concernsKey == true { self?.blocked[id] = asked }
                 if let detail = (error as? AIError)?.detail { Self.log.error("AI request failed: \(detail, privacy: .public)") }
             }
             guard let self, !Task.isCancelled else { return }
@@ -227,7 +229,49 @@ extension ReaderModel {
         tasks[id]?.cancel()
         tasks[id] = nil
         busy[id] = nil
+        blocked[id] = nil
         held.removeAll { $0.request.note == id }
+    }
+
+    // MARK: API key
+
+    /// Without a key no request can succeed, so a failed card offers to fill one in rather than to try again.
+    var needsKey: Bool { !aiSettings.hasKey }
+
+    /// Opens Settings from a failed card. That card asks again once the key has changed, even if it failed in an
+    /// earlier session.
+    func fixKey(for id: UUID) {
+        if blocked[id] == nil {
+            blocked[id] = BlockedRequest(activity: .answer, provider: aiSettings.provider, keyRevision: aiSettings.keyRevision)
+        }
+        showSettings = true
+    }
+
+    func settingsClosed() {
+        refreshFingerInput()
+        resumeBlocked()
+    }
+
+    /// Asks again whatever failed over the key, if the reader has since changed the key or the service.
+    func resumeBlocked() {
+        guard aiSettings.hasKey else { return }
+        let ready = blocked.filter { $0.value.provider != aiSettings.provider || $0.value.keyRevision != aiSettings.keyRevision }
+        guard !ready.isEmpty else { return }
+        // Asking opens each note's card; leave open what the reader had open.
+        let open = (peeked, expanded, focused, lastOpened)
+        for record in annotations {
+            guard let request = ready[record.id] else { continue }
+            blocked[record.id] = nil
+            // The note may have been undone or answered in the meantime.
+            guard record.hasNote else { continue }
+            switch request.activity {
+            case .answer: if record.replyError != nil { retry(record.id) }
+            case .keyItems: retryKeyItems(record.id)
+            case .analysis: analyze(record.id)
+            case .followUp: retryFollowUp(record.id)
+            }
+        }
+        (peeked, expanded, focused, lastOpened) = open
     }
 
     // MARK: Consent
@@ -251,6 +295,13 @@ extension ReaderModel {
         PassageContext(bookTitle: book.title, passage: anchor.quote, surrounding: surroundingText(of: anchor),
                        readerLanguage: aiSettings.readerLanguage)
     }
+}
+
+/// A request the AI service turned down over its key, and the settings it was made with.
+struct BlockedRequest {
+    let activity: NoteActivity
+    let provider: AIProviderKind
+    let keyRevision: Int
 }
 
 /// An AI request held until the reader says whether text may go to the AI service.

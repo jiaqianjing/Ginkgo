@@ -81,6 +81,16 @@ public enum AIError: LocalizedError, Equatable {
         }
     }
 
+    /// Whether another API key could fix it: none was given, or the service turned this one down.
+    public var concernsKey: Bool {
+        switch self {
+        case .missingKey: true
+        // Gemini answers 400 to a bad key.
+        case .http(let status, let message): [401, 403].contains(status) || (status == 400 && message.lowercased().contains("api key"))
+        default: false
+        }
+    }
+
     /// The provider's full message, for logs or a details view.
     public var detail: String? {
         if case .http(_, let message) = self, !message.isEmpty { return message }

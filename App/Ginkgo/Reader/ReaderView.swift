@@ -183,6 +183,7 @@ private struct ReaderContent: View {
             .animation(.smooth(duration: 0.3), value: layout.hasMarginColumn)
             .animation(.smooth(duration: 0.3), value: model.expanded)
             .animation(.smooth(duration: 0.3), value: model.showScratch)
+            .onChange(of: layout.hasMarginColumn, initial: true) { _, column in model.cardsFloat = !column }
             .onChange(of: layout.hasMarginColumn) { _, _ in DispatchQueue.main.async { model.recompute() } }
         }
         // Only the container's edges: the keyboard still pushes content up, so the conversation box stays above it.
@@ -194,7 +195,7 @@ private struct ReaderContent: View {
         .statusBarHidden(!model.chromeVisible)
         .toolbar { toolbar }
         .sheet(item: $model.asking) { AskSheet(model: model, target: $0) }
-        .sheet(isPresented: $model.showSettings, onDismiss: model.refreshFingerInput) { SettingsView() }
+        .sheet(isPresented: $model.showSettings, onDismiss: model.settingsClosed) { SettingsView() }
         // Buttons answer it; the binding never dismisses on its own, so a tap can't count as both answers.
         .alert(model.askingConsent.map { String(localized: "把文字发给 \($0.displayName)？") } ?? "",
                isPresented: Binding(get: { model.askingConsent != nil }, set: { _ in }),

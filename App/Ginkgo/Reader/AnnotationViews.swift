@@ -125,6 +125,8 @@ struct NoteCard: View {
     var floating = false
     /// Floating on the page: long answers are cut short and offer to open in the side column.
     var compact = false
+    /// One of several cards floating in review mode: a few lines only; a tap opens the card.
+    var digest = false
     /// Off in the conversation panel, which lays out the follow-up rounds itself and has its own surface.
     var showsThread = true
     private var embedded: Bool { !showsThread }
@@ -149,38 +151,7 @@ struct NoteCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.rhythm) {
             header
-            parentLink
-            if isTranslation, let quote = record.anchor?.quote, !quote.isEmpty {
-                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
-                    NoteParts.heading(String(localized: "原文"))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(quote)
-                        .font(Theme.Card.sourceFont)
-                        .foregroundStyle(Theme.secondaryInk)
-                        .modifier(NoteLineLimit(lines: showsThread ? 3 : nil, truncated: $quoteTruncated))
-                        .textSelection(.enabled)
-                }
-                NoteParts.divider
-            }
-            if let data = record.inkData, let ink = try? PKDrawing(data: data) {
-                InkImage(drawing: ink, maxWidth: width - Theme.cardInset * 2)
-                    .modifier(NoteInkAppearance())
-                if let q = record.question, !q.isEmpty {
-                    Text("“\(q)”").font(Theme.captionFont).foregroundStyle(Theme.secondaryInk)
-                }
-            } else if let q = record.question, !q.isEmpty {
-                Text(q)
-                    .font(Theme.questionFont)
-                    .foregroundStyle(Theme.ink)
-            }
-            answer
-            if isTranslation, record.replyState == .done, let error = record.replyError {
-                failure(String(localized: "重新翻译失败，已保留上次译文。\(error)"))
-            }
-            if record.replyState == .done { studyParts }
-            childLinks
-            if showsThread { followUps }
-            footer
+            if digest { digestBody } else { fullBody }
         }
         .padding(.leading, embedded ? Theme.Space.medium : Theme.cardInset)
         .padding(.trailing, embedded ? 0 : Theme.cardInset)
@@ -212,6 +183,65 @@ struct NoteCard: View {
         .contextMenu { noteActions }
     }
 
+    /// The question and the first lines of the answer. Text is not selectable here, so a tap anywhere opens the card.
+    @ViewBuilder private var digestBody: some View {
+        if let q = record.question, !q.isEmpty {
+            Text(q).font(Theme.questionFont).foregroundStyle(Theme.ink).lineLimit(1)
+        } else if let data = record.inkData, let ink = try? PKDrawing(data: data) {
+            InkImage(drawing: ink, maxWidth: width - Theme.cardInset * 2)
+                .modifier(NoteInkAppearance())
+        }
+        if record.replyState == .failed || record.replyState == .pending {
+            answer
+        } else if let word = study.word {
+            Text("\(Text(word.term ?? "").font(Theme.Card.translationFont.weight(.semibold)))  \(Text(word.contextMeaning ?? word.senses?.first?.meaning ?? "").foregroundStyle(Theme.secondaryInk))")
+                .font(Theme.noteFont)
+                .foregroundStyle(Theme.ink)
+                .lineLimit(Theme.Card.digestLines)
+        } else if let text = record.replyText {
+            Text(text)
+                .font(isTranslation ? Theme.Card.translationFont : Theme.noteFont)
+                .lineSpacing(Theme.lineSpacing)
+                .foregroundStyle(Theme.ink)
+                .lineLimit(Theme.Card.digestLines)
+        }
+    }
+
+    @ViewBuilder private var fullBody: some View {
+        parentLink
+        if isTranslation, let quote = record.anchor?.quote, !quote.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                NoteParts.heading(String(localized: "原文"))
+                    .accessibilityAddTraits(.isHeader)
+                Text(quote)
+                    .font(Theme.Card.sourceFont)
+                    .foregroundStyle(Theme.secondaryInk)
+                    .modifier(NoteLineLimit(lines: showsThread ? 3 : nil, truncated: $quoteTruncated))
+                    .textSelection(.enabled)
+            }
+            NoteParts.divider
+        }
+        if let data = record.inkData, let ink = try? PKDrawing(data: data) {
+            InkImage(drawing: ink, maxWidth: width - Theme.cardInset * 2)
+                .modifier(NoteInkAppearance())
+            if let q = record.question, !q.isEmpty {
+                Text("“\(q)”").font(Theme.captionFont).foregroundStyle(Theme.secondaryInk)
+            }
+        } else if let q = record.question, !q.isEmpty {
+            Text(q)
+                .font(Theme.questionFont)
+                .foregroundStyle(Theme.ink)
+        }
+        answer
+        if isTranslation, record.replyState == .done, let error = record.replyError {
+            failure(String(localized: "重新翻译失败，已保留上次译文。\(error)"))
+        }
+        if record.replyState == .done { studyParts }
+        childLinks
+        if showsThread { followUps }
+        footer
+    }
+
     /// The card's actions, behind both the ⋯ button and a long press.
     @ViewBuilder private var noteActions: some View {
         if let text = record.replyText {
@@ -228,7 +258,7 @@ struct NoteCard: View {
         }
         Button("收起", systemImage: "chevron.up") {
             withAnimation {
-                if embedded { model.closeConversation() } else { model.toggle(record.id) }
+                if embedded { model.closeConversation() } else { model.fold(record.id) }
             }
         }
         Divider()
@@ -359,7 +389,11 @@ struct NoteCard: View {
     @ViewBuilder private var answer: some View {
         switch record.replyState {
         case .failed:
-            failure(record.replyError ?? String(localized: "没有拿到回答。"))
+            if model.needsKey {
+                failure(String(localized: "还没有填写 API key。填好后会自动继续。"), color: Theme.secondaryInk)
+            } else {
+                failure(record.replyError ?? String(localized: "没有拿到回答。"))
+            }
         case .pending:
             Text("正在思考…").font(Theme.footnoteFont).foregroundStyle(Theme.secondaryInk)
         default:
@@ -382,19 +416,29 @@ struct NoteCard: View {
         }
     }
 
-    private func failure(_ message: String) -> some View {
+    /// What went wrong and the way out: filling in the key when that is what's missing, else trying again.
+    private func failure(_ message: String, color: Color = Theme.error) -> some View {
         VStack(alignment: .leading, spacing: Theme.rhythm) {
             Text(message)
                 .font(Theme.footnoteFont)
-                .foregroundStyle(Theme.error)
+                .foregroundStyle(color)
             HStack {
-                if isTranslation {
-                    retranslateButton
+                if model.needsKey {
+                    Button { model.fixKey(for: record.id) } label: {
+                        // The accent is light in dark mode, so the label takes the card's colour rather than white.
+                        Text("填写 API key").foregroundStyle(Theme.card)
+                    }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
                 } else {
-                    Button("重试") { model.retry(record.id) }
-                }
-                if record.replyError?.contains("API key") == true {
-                    Button("打开设置") { model.showSettings = true }
+                    if isTranslation {
+                        retranslateButton
+                    } else {
+                        Button("重试") { model.retry(record.id) }
+                    }
+                    if record.replyError?.contains("API key") == true {
+                        Button("打开设置") { model.fixKey(for: record.id) }
+                    }
                 }
             }
             .font(Theme.actionFont)
@@ -637,6 +681,8 @@ struct ConnectorLayer: View {
 struct NoteTab: View {
     let record: AnnotationRecord
     var active = false
+    /// A tap folds the card away. Off while the card is only a digest, which a tap opens.
+    var closes = true
     var action: () -> Void
 
     private var symbol: String {
@@ -671,7 +717,7 @@ struct NoteTab: View {
         .buttonStyle(.plain)
         .offset(x: -(Theme.Tab.hitWidth - Theme.Tab.width) / 2,
                 y: -(Theme.Tab.hitHeight - Theme.Tab.height) / 2)
-        .accessibilityLabel(active ? "收起\(record.taskLabel)批注" : "打开\(record.taskLabel)批注")
+        .accessibilityLabel(active && closes ? "收起\(record.taskLabel)批注" : "打开\(record.taskLabel)批注")
     }
 }
 
@@ -692,7 +738,7 @@ struct FoldedNotesLayer: View {
             ForEach(model.notes, id: \.id) { record in
                 if let g = model.geometry[record.id], let page = pageFrame(for: g) {
                     let tabY = tabs[record.id] ?? (g.first.minY - 4)
-                    NoteTab(record: record, active: model.isOpen(record.id)) {
+                    NoteTab(record: record, active: tops[record.id] != nil, closes: !model.isDigest(record.id)) {
                         withAnimation(.smooth(duration: 0.25)) { model.toggle(record.id) }
                     }
                     .offset(x: page.maxX - Theme.Tab.width - Theme.Tab.edgeInset, y: tabY)
@@ -703,8 +749,11 @@ struct FoldedNotesLayer: View {
             ForEach(model.notes, id: \.id) { record in
                 if model.isOpen(record.id), model.expanded != record.id, let top = tops[record.id],
                    let g = model.geometry[record.id], let page = pageFrame(for: g) {
-                    NoteCard(model: model, record: record, width: layout.floatingCardWidth, floating: true, compact: true)
-                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { model.cardHeights[record.id] = $0 }
+                    NoteCard(model: model, record: record, width: layout.floatingCardWidth, floating: true, compact: true,
+                             digest: model.isDigest(record.id))
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
+                            if model.isDigest(record.id) { model.digestHeights[record.id] = height } else { model.cardHeights[record.id] = height }
+                        }
                         .offset(x: cardX(page), y: top)
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
@@ -727,7 +776,7 @@ struct FoldedNotesLayer: View {
         Canvas { ctx, _ in
             for record in model.notes where model.isOpen(record.id) && model.expanded != record.id {
                 guard let g = model.geometry[record.id], let page = pageFrame(for: g), let top = tops[record.id] else { continue }
-                let h = model.cardHeights[record.id] ?? 100
+                let h = cardHeight(record.id)
                 let x0 = cardX(page)
                 let cardBottom = top + h
                 let flippedAbove = cardBottom <= g.first.minY + 4
@@ -762,10 +811,17 @@ struct FoldedNotesLayer: View {
         return min(max(preferred, 16), layout.pageWidth - layout.floatingCardWidth - 16)
     }
 
+    private func cardHeight(_ id: UUID) -> CGFloat {
+        (model.isDigest(id) ? model.digestHeights[id] : model.cardHeights[id]) ?? 100
+    }
+
+    /// Where each open card goes. A note missing from the result has no room on screen and stays a tab.
     private func positions() -> [UUID: CGFloat] {
         let items = model.notes.compactMap { r -> MarginLayout.Item<UUID>? in
             guard model.isOpen(r.id), model.expanded != r.id, let g = model.geometry[r.id] else { return nil }
-            return .init(id: r.id, anchorY: g.union.maxY + 8, height: model.cardHeights[r.id] ?? 100)
+            // Review shows every note of the visible pages; those scrolled off screen would only crowd the edges.
+            if model.mode == .review, g.union.maxY < 0 || g.union.minY > layout.size.height { return nil }
+            return .init(id: r.id, anchorY: g.union.maxY + 8, height: cardHeight(r.id))
         }
         var tops = MarginLayout.stack(items, gap: 10)
         let bottom = layout.size.height - Theme.Space.large * 2
@@ -775,18 +831,9 @@ struct FoldedNotesLayer: View {
             guard let top = tops[item.id], top + item.height > bottom, let g = model.geometry[item.id] else { continue }
             tops[item.id] = max(ceiling, g.first.minY - item.height - 8)
         }
-        // ...then the cards are restacked so none overlap, and pushed up from the bottom edge if they still overflow.
+        // ...then the cards are restacked between the edges so none overlap.
         let moved = items.compactMap { item in tops[item.id].map { MarginLayout.Item(id: item.id, anchorY: $0, height: item.height) } }
-            .sorted { $0.anchorY < $1.anchorY }
-        tops = MarginLayout.stack(moved, gap: 10)
-        var limit = bottom
-        for item in moved.reversed() {
-            guard let top = tops[item.id] else { continue }
-            let fitted = max(ceiling, min(top, limit - item.height))
-            tops[item.id] = fitted
-            limit = fitted - 10
-        }
-        return tops
+        return MarginLayout.fit(moved, in: ceiling...max(ceiling, bottom), gap: 10, keeping: model.focused)
     }
 }
 
